@@ -33,12 +33,20 @@ EVALUATOR_SYSTEM_PROMPT = (
 def _get_genai_client() -> genai.Client:
     if not config.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY must be configured in backend/.env")
-    return genai.Client(api_key=config.GEMINI_API_KEY)
+    return genai.Client(
+        api_key=config.GEMINI_API_KEY,
+        http_options=types.HttpOptions(timeout=30000),
+    )
 
 
 def _is_rate_limit_error(exc: Exception) -> bool:
     msg = str(exc).lower()
     return "429" in msg or "resource_exhausted" in msg or "rate limit" in msg or "quota" in msg
+
+
+def _is_timeout_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "504" in msg or "deadline_exceeded" in msg or "timed out" in msg or "timeout" in msg
 
 
 def _strip_code_fences(text: str) -> str:
@@ -68,10 +76,11 @@ def _call_gemini_json(system_prompt: str, user_prompt: str, model_name: str) -> 
     for json_attempt in range(max_json_attempts):
         delay = 1.5
         raw_text = ""
+        active_model = model_name
         for rate_attempt in range(4):
             try:
                 response = client.models.generate_content(
-                    model=model_name,
+                    model=active_model,
                     contents=user_prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=system_prompt,
@@ -85,6 +94,9 @@ def _call_gemini_json(system_prompt: str, user_prompt: str, model_name: str) -> 
                 if _is_rate_limit_error(exc) and rate_attempt < 3:
                     time.sleep(delay)
                     delay *= 2
+                    continue
+                if _is_timeout_error(exc) and active_model != config.MODEL_LITE:
+                    active_model = config.MODEL_LITE
                     continue
                 raise
 

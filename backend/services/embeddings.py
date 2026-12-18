@@ -9,7 +9,10 @@ import config
 def _get_genai_client() -> genai.Client:
     if not config.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY must be configured in backend/.env")
-    return genai.Client(api_key=config.GEMINI_API_KEY)
+    return genai.Client(
+        api_key=config.GEMINI_API_KEY,
+        http_options=types.HttpOptions(timeout=30000),
+    )
 
 
 def _is_rate_limit_error(exc: Exception) -> bool:
