@@ -2,6 +2,10 @@ import { getSupabaseClient, isSupabaseConfigured } from "./supabase";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
 
+export function getApiBaseUrl(): string {
+  return API_BASE;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -39,6 +43,7 @@ export interface Question {
 export interface InterviewCreateResponse {
   interview_id: string;
   total: number;
+  adaptive_cap: number;
   question: Question;
 }
 
@@ -54,6 +59,9 @@ export interface Evidence {
   snippet: string;
   start_line?: number | null;
   end_line?: number | null;
+  similarity?: number | null;
+  full_content?: string | null;
+  fallback_used?: boolean;
 }
 
 export interface NextStepInfo {
@@ -93,6 +101,9 @@ export interface InterviewDetail {
   overall_score: number | null;
   created_at: string | null;
   total_main_questions: number;
+  target_questions: number;
+  adaptive_cap: number;
+  answered_count: number;
   questions: QuestionWithAnswer[];
   current_question: Question | null;
 }
@@ -143,6 +154,67 @@ export interface ProgressResponse {
   weak_topics_summary: WeakTopicSummary[];
 }
 
+export interface UserProfile {
+  handle: string;
+  bio: string;
+  role_headline: string;
+  org_tag: string;
+  timezone: string;
+  avatar_url: string | null;
+}
+
+export interface UserPreferences {
+  question_depth: "standard" | "deep" | "principal";
+  rubric_view: "detailed" | "compact";
+  code_evidence_detail: "snippet" | "full_chunk";
+  target_question_count: number;
+  adaptive_cap: number;
+  auto_follow_up: boolean;
+  notify_report_ready: boolean;
+  notify_weekly_digest: boolean;
+  notify_weak_topic_alerts: boolean;
+  last_exported_at: string | null;
+  last_cache_cleared_at: string | null;
+}
+
+export interface UserUsage {
+  repos_count: number;
+  ready_repos_count: number;
+  interviews_count: number;
+  completed_interviews_count: number;
+  code_chunks_count: number;
+  embedding_vectors_count: number;
+  estimated_vector_kb: number;
+}
+
+export interface SessionInfo {
+  id: string;
+  label: string;
+  provider: string;
+  last_active_at: string | null;
+  is_current: boolean;
+}
+
+export interface AuditEvent {
+  id: string;
+  action: string;
+  metadata: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export interface MeResponse {
+  id: string;
+  email: string;
+  joined_at: string | null;
+  providers: string[];
+  profile: UserProfile;
+  preferences: UserPreferences;
+  usage: UserUsage;
+  sessions: SessionInfo[];
+  audit_events: AuditEvent[];
+  migration_ready: boolean;
+}
+
 async function getAuthToken(): Promise<string> {
   if (!isSupabaseConfigured()) {
     throw new ApiError("Supabase is not configured in frontend/.env.local.", 401);
@@ -151,7 +223,7 @@ async function getAuthToken(): Promise<string> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) {
-    throw new ApiError("You must be signed in to perform this action.", 401);
+    throw new ApiError("Your session has expired. Please sign in again.", 401);
   }
   return token;
 }
@@ -160,7 +232,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = await getAuthToken();
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${token}`);
-  if (options.body && !headers.has("Content-Type")) {
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+  if (options.body && !isFormData && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -171,7 +244,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       headers,
     });
   } catch {
-    throw new ApiError("Cannot reach the backend API. Make sure FastAPI is running on port 8000.", 0);
+    throw new ApiError(
+      `Cannot reach FastAPI backend at ${API_BASE}. Check that uvicorn is running on port 8000 and CORS allows this origin.`,
+      0
+    );
   }
 
   if (!res.ok) {
@@ -183,6 +259,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       }
     } catch {
       // ignore non-JSON body
+    }
+    if (res.status === 401 && !message.toLowerCase().includes("session")) {
+      message = `Authentication failed (${message}). Please sign out and sign back in.`;
     }
     throw new ApiError(message, res.status);
   }
@@ -205,10 +284,13 @@ export function getRepo(id: string): Promise<Repo> {
   return request<Repo>(`/repos/${encodeURIComponent(id)}`);
 }
 
-export function createInterview(repoId: string): Promise<InterviewCreateResponse> {
+export function createInterview(
+  repoId: string,
+  options?: { target_questions?: number; question_depth?: "standard" | "deep" | "principal" }
+): Promise<InterviewCreateResponse> {
   return request<InterviewCreateResponse>("/interviews", {
     method: "POST",
-    body: JSON.stringify({ repo_id: repoId }),
+    body: JSON.stringify({ repo_id: repoId, ...options }),
   });
 }
 
@@ -236,4 +318,54 @@ export function getInterviewReport(id: string): Promise<InterviewReport> {
 
 export function getProgress(): Promise<ProgressResponse> {
   return request<ProgressResponse>("/progress");
+}
+
+export function getMe(): Promise<MeResponse> {
+  return request<MeResponse>("/api/me");
+}
+
+export function updateProfile(patch: Partial<UserProfile>): Promise<UserProfile> {
+  return request<UserProfile>("/api/me/profile", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function updatePreferences(patch: Partial<UserPreferences>): Promise<UserPreferences> {
+  return request<UserPreferences>("/api/me/preferences", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function uploadAvatar(file: File): Promise<{ avatar_url: string }> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return request<{ avatar_url: string }>("/api/me/avatar", {
+    method: "POST",
+    body: formData,
+  });
+}
+
+export function revokeSessions(): Promise<{ status: string }> {
+  return request<{ status: string }>("/api/me/sessions/revoke", {
+    method: "POST",
+  });
+}
+
+export function clearUserCache(): Promise<{ status: string; cleared_at: string }> {
+  return request<{ status: string; cleared_at: string }>("/api/me/cache-clear", {
+    method: "POST",
+  });
+}
+
+export function exportUserData(): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>("/api/me/export");
+}
+
+export function deleteAccount(confirmation: string): Promise<{ status: string }> {
+  return request<{ status: string }>("/api/me", {
+    method: "DELETE",
+    body: JSON.stringify({ confirmation }),
+  });
 }

@@ -1,4 +1,4 @@
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -26,6 +26,8 @@ class RepoOut(BaseModel):
 
 class InterviewCreateRequest(BaseModel):
     repo_id: str = Field(..., min_length=1)
+    target_questions: Optional[int] = Field(default=None, ge=3, le=20)
+    question_depth: Optional[Literal["standard", "deep", "principal"]] = None
 
 
 class QuestionOut(BaseModel):
@@ -39,6 +41,7 @@ class QuestionOut(BaseModel):
 class InterviewCreateResponse(BaseModel):
     interview_id: str
     total: int
+    adaptive_cap: int = 12
     question: QuestionOut
 
 
@@ -59,6 +62,9 @@ class EvidenceOut(BaseModel):
     snippet: str
     start_line: Optional[int] = None
     end_line: Optional[int] = None
+    similarity: Optional[float] = None
+    full_content: Optional[str] = None
+    fallback_used: bool = False
 
 
 class NextStepInfo(BaseModel):
@@ -97,12 +103,15 @@ class QuestionWithAnswerOut(BaseModel):
 
 class InterviewDetailResponse(BaseModel):
     id: str
-    repo_id: str
+    repo_id: str = ""
     repo_name: str
     status: str
     overall_score: Optional[float] = None
     created_at: Optional[str] = None
     total_main_questions: int
+    target_questions: int = 8
+    adaptive_cap: int = 12
+    answered_count: int = 0
     questions: list[QuestionWithAnswerOut]
     current_question: Optional[QuestionOut] = None
 
@@ -145,3 +154,89 @@ class ProgressItem(BaseModel):
 class ProgressResponse(BaseModel):
     interviews: list[ProgressItem]
     weak_topics_summary: list[dict]
+
+
+class UserProfileOut(BaseModel):
+    handle: str = ""
+    bio: str = ""
+    role_headline: str = ""
+    org_tag: str = ""
+    timezone: str = "UTC"
+    avatar_url: Optional[str] = None
+
+
+class UserProfilePatch(BaseModel):
+    handle: Optional[str] = Field(default=None, max_length=60)
+    bio: Optional[str] = Field(default=None, max_length=400)
+    role_headline: Optional[str] = Field(default=None, max_length=120)
+    org_tag: Optional[str] = Field(default=None, max_length=120)
+    timezone: Optional[str] = Field(default=None, max_length=80)
+    avatar_url: Optional[str] = Field(default=None, max_length=500)
+
+
+class UserPreferencesOut(BaseModel):
+    question_depth: Literal["standard", "deep", "principal"] = "deep"
+    rubric_view: Literal["detailed", "compact"] = "detailed"
+    code_evidence_detail: Literal["snippet", "full_chunk"] = "snippet"
+    target_question_count: int = 8
+    adaptive_cap: int = 12
+    auto_follow_up: bool = True
+    notify_report_ready: bool = True
+    notify_weekly_digest: bool = False
+    notify_weak_topic_alerts: bool = True
+    last_exported_at: Optional[str] = None
+    last_cache_cleared_at: Optional[str] = None
+
+
+class UserPreferencesPatch(BaseModel):
+    question_depth: Optional[Literal["standard", "deep", "principal"]] = None
+    rubric_view: Optional[Literal["detailed", "compact"]] = None
+    code_evidence_detail: Optional[Literal["snippet", "full_chunk"]] = None
+    target_question_count: Optional[int] = Field(default=None, ge=3, le=20)
+    adaptive_cap: Optional[int] = Field(default=None, ge=5, le=30)
+    auto_follow_up: Optional[bool] = None
+    notify_report_ready: Optional[bool] = None
+    notify_weekly_digest: Optional[bool] = None
+    notify_weak_topic_alerts: Optional[bool] = None
+
+
+class UserUsageOut(BaseModel):
+    repos_count: int = 0
+    ready_repos_count: int = 0
+    interviews_count: int = 0
+    completed_interviews_count: int = 0
+    code_chunks_count: int = 0
+    embedding_vectors_count: int = 0
+    estimated_vector_kb: float = 0.0
+
+
+class SessionInfoOut(BaseModel):
+    id: str
+    label: str
+    provider: str
+    last_active_at: Optional[str] = None
+    is_current: bool = True
+
+
+class AuditEventOut(BaseModel):
+    id: str
+    action: str
+    metadata: dict[str, Any] = {}
+    created_at: Optional[str] = None
+
+
+class MeResponse(BaseModel):
+    id: str
+    email: str = ""
+    joined_at: Optional[str] = None
+    providers: list[str] = []
+    profile: UserProfileOut
+    preferences: UserPreferencesOut
+    usage: UserUsageOut
+    sessions: list[SessionInfoOut] = []
+    audit_events: list[AuditEventOut] = []
+    migration_ready: bool = True
+
+
+class DeleteAccountRequest(BaseModel):
+    confirmation: str

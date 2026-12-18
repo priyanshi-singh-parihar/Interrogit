@@ -131,7 +131,6 @@ def generate_interview_questions(chunks: list[dict]) -> list[dict]:
     data = _call_gemini_json(QUESTION_SYSTEM_PROMPT, user_prompt, config.MODEL_MAIN)
     questions = data.get("questions")
     if not isinstance(questions, list) or len(questions) < 5:
-        # Retry once explicitly if fewer than 5 questions returned
         data = _call_gemini_json(QUESTION_SYSTEM_PROMPT, user_prompt, config.MODEL_MAIN)
         questions = data.get("questions")
 
@@ -151,6 +150,86 @@ def generate_interview_questions(chunks: list[dict]) -> list[dict]:
         raise LLMJSONError("The AI model returned fewer than 5 valid interview questions.")
 
     return normalized[:5]
+
+
+def _depth_guidance(question_depth: str) -> str:
+    if question_depth == "principal":
+        return (
+            "Ask principal-level architectural questions: distributed failure modes, concurrency races, "
+            "data consistency, abuse vectors, and scaling bottlenecks in the exact code shown."
+        )
+    if question_depth == "standard":
+        return (
+            "Ask clear, practical engineering questions grounded in exact functions, routes, and error paths."
+        )
+    return (
+        "Ask deep senior-engineer questions probing design trade-offs, edge cases, validation boundaries, "
+        "error recovery, and data flow in the exact implementation."
+    )
+
+
+def generate_opening_question(chunks: list[dict], question_depth: str = "deep") -> dict:
+    """Generate the opening project-defence question quickly from top repository chunks."""
+    snippets_text = _format_chunks(chunks)
+    system_prompt = (
+        "You are an expert technical interviewer conducting a multi-turn project defence. "
+        "Ask ONE sharp opening question grounded strictly in the provided code snippets. "
+        "Reference exact file paths and function/route/class names present in the snippets. "
+        'Return ONLY valid JSON: {"topic":"...","question":"..."}'
+    )
+    user_prompt = (
+        f"Depth style: {_depth_guidance(question_depth)}\n\n"
+        f"Repository code snippets:\n\n{snippets_text}\n\n"
+        "Generate 1 opening question covering the project's core architecture or primary request/execution flow."
+    )
+    data = _call_gemini_json(system_prompt, user_prompt, config.MODEL_MAIN)
+    question = str(data.get("question") or "").strip()
+    topic = str(data.get("topic") or "Architecture").strip()
+    if not question:
+        raise LLMJSONError("The AI model did not return an opening question.")
+    return {"topic": topic, "question": question}
+
+
+def generate_adaptive_next_question(
+    chunks: list[dict],
+    covered_topics: list[str],
+    covered_files: list[str],
+    previous_qa: list[dict],
+    weak_criteria: list[str],
+    question_depth: str = "deep",
+) -> dict:
+    """Dynamically generate the next adaptive question based on prior turns and uncovered code."""
+    snippets_text = _format_chunks(chunks)
+    history_lines = []
+    for idx, item in enumerate(previous_qa[-4:], start=1):
+        history_lines.append(
+            f"{idx}. Topic={item.get('topic')} | Q={item.get('question')} | "
+            f"Scores={item.get('scores')} | AnswerExcerpt={str(item.get('answer', ''))[:240]}"
+        )
+    history_text = "\n".join(history_lines) if history_lines else "None yet."
+
+    system_prompt = (
+        "You are an adaptive multi-turn technical interviewer conducting a live project defence. "
+        "Use ONLY the provided code snippets. Pick an uncovered angle (security, data flow, error handling, "
+        "edge cases, concurrency, scaling, or architecture) and target the student's weak rubric dimensions. "
+        "Reference exact file paths and symbols from the snippets. Do not repeat earlier questions. "
+        'Return ONLY valid JSON: {"topic":"...","question":"..."}'
+    )
+    user_prompt = (
+        f"Depth style: {_depth_guidance(question_depth)}\n"
+        f"Topics already covered: {', '.join(covered_topics) or 'None'}\n"
+        f"Files already questioned: {', '.join(covered_files) or 'None'}\n"
+        f"Weak rubric criteria to probe: {', '.join(weak_criteria) or 'depth, code_evidence'}\n\n"
+        f"Recent interview history:\n{history_text}\n\n"
+        f"Code snippets:\n\n{snippets_text}\n\n"
+        "Generate the next single adaptive interview question."
+    )
+    data = _call_gemini_json(system_prompt, user_prompt, config.MODEL_MAIN)
+    question = str(data.get("question") or "").strip()
+    topic = str(data.get("topic") or "Architecture").strip()
+    if not question:
+        raise LLMJSONError("The AI model did not return the next adaptive question.")
+    return {"topic": topic, "question": question}
 
 
 def evaluate_answer_with_llm(question_text: str, answer_text: str, chunks: list[dict]) -> dict:

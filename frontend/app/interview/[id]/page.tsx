@@ -114,8 +114,14 @@ export default function InterviewPage() {
     );
   }
 
-  const activeOrderNo = currentQuestion?.order_no ?? 5;
+  const activeOrderNo = currentQuestion?.order_no ?? 1;
   const mainQuestions = interview?.questions.filter((q) => !q.parent_question_id) ?? [];
+  const targetCount = Math.max(
+    interview?.target_questions ?? 8,
+    mainQuestions.length,
+    activeOrderNo
+  );
+  const progressSlots = Array.from({ length: targetCount }, (_, i) => i + 1);
 
   return (
     <div className="min-h-screen bg-[#FAF9F6]">
@@ -133,9 +139,9 @@ export default function InterviewPage() {
               <span>Back to Dashboard</span>
             </Link>
 
-            {/* Q1-Q5 Progress Pills */}
-            <div className="flex items-center gap-2" aria-label="Interview progress">
-              {[1, 2, 3, 4, 5].map((num) => {
+            {/* Dynamic Adaptive Progress Pills */}
+            <div className="flex flex-wrap items-center gap-1.5" aria-label="Interview progress">
+              {progressSlots.map((num) => {
                 const matchingMain = mainQuestions.find((q) => q.order_no === num);
                 const isActive =
                   interview?.status === "in_progress" && activeOrderNo === num;
@@ -148,7 +154,7 @@ export default function InterviewPage() {
                 return (
                   <span
                     key={num}
-                    className={`inline-flex h-8 w-10 items-center justify-center rounded-full text-xs font-bold transition ${
+                    className={`inline-flex h-7 min-w-[2.25rem] items-center justify-center rounded-full px-2 text-xs font-bold transition ${
                       isActive
                         ? "bg-[#1F1F1D] text-white"
                         : isDone
@@ -210,7 +216,7 @@ export default function InterviewPage() {
                       </span>
                     )}
                     <span className="ml-auto text-xs font-medium text-[#787872]">
-                      Question {currentQuestion.order_no} of 5
+                      Question {currentQuestion.order_no} of {targetCount}
                     </span>
                   </div>
 

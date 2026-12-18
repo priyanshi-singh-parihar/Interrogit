@@ -10,6 +10,7 @@ import {
   Search,
   TerminalSquare,
   LogOut,
+  Settings,
 } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase";
 
@@ -53,6 +54,7 @@ export default function Sidebar({
 
   const isDashboard = pathname === "/dashboard";
   const isProgress = pathname === "/progress";
+  const isSettings = pathname === "/settings" || pathname === "/account";
 
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#E5E4DF] bg-white lg:flex">
@@ -190,7 +192,18 @@ export default function Sidebar({
         </div>
       </nav>
 
-      <div className="border-t border-[#E5E4DF] p-4">
+      <div className="space-y-2 border-t border-[#E5E4DF] p-4">
+        <Link
+          href="/settings"
+          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition ${
+            isSettings
+              ? "bg-[#1F1F1D] text-white"
+              : "border border-[#E5E4DF] bg-white text-[#4A4A46] hover:bg-[#FAF9F6] hover:text-[#1F1F1D]"
+          }`}
+        >
+          <Settings className="h-4 w-4" />
+          <span>Account & Settings</span>
+        </Link>
         <button
           type="button"
           onClick={handleSignOut}

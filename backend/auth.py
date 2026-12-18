@@ -5,10 +5,10 @@ from db import get_supabase_client
 security = HTTPBearer(auto_error=False)
 
 
-def get_current_user_id(
+def get_current_auth_context(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
-) -> str:
-    """Verify the Supabase JWT from the Authorization header and return the user id."""
+) -> tuple[object, str]:
+    """Verify the Supabase JWT and return (user_object, raw_token)."""
     if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -25,7 +25,7 @@ def get_current_user_id(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or expired authorization token.",
             )
-        return str(user.id)
+        return user, token
     except HTTPException:
         raise
     except RuntimeError as exc:
@@ -38,3 +38,11 @@ def get_current_user_id(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not verify authorization token.",
         ) from exc
+
+
+def get_current_user_id(
+    auth_ctx: tuple[object, str] = Depends(get_current_auth_context),
+) -> str:
+    """Return the verified user id from the Supabase JWT."""
+    user, _ = auth_ctx
+    return str(getattr(user, "id"))

@@ -2,6 +2,7 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends, HTTPException, status
 from auth import get_current_user_id
 from db import get_supabase_client
+from routers.me import load_user_preferences
 from schemas import (
     AnswerCreateRequest,
     AnswerDetailOut,
@@ -18,7 +19,11 @@ from schemas import (
     ScoresOut,
 )
 from services.evaluator import evaluate_student_answer
-from services.llm import LLMJSONError, generate_interview_questions
+from services.llm import (
+    LLMJSONError,
+    generate_adaptive_next_question,
+    generate_opening_question,
+)
 from services.retrieval import retrieve_chunks, retrieve_key_chunks_for_interview
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
@@ -57,7 +62,7 @@ def _build_next_steps(weak_topics: list[str], topic_files: dict[str, list[str]])
     if not weak_topics:
         return [
             "Strong performance across all topics. Practice explaining end-to-end trade-offs and scaling limits for each module.",
-            "Try interviewing on another repository or revisit edge cases and error recovery paths in this codebase.",
+            "Try interviewing on another repository or raise Question Depth to Principal in Settings.",
         ]
 
     steps: list[str] = []
@@ -72,6 +77,126 @@ def _build_next_steps(weak_topics: list[str], topic_files: dict[str, list[str]])
                 f"Revise {topic}: review the relevant implementation files and practice citing concrete functions and error paths."
             )
     return steps
+
+
+def _resolve_evidence(
+    evidence_file: str | None,
+    evidence_snippet: str | None,
+    repo_chunks: list[dict],
+) -> EvidenceOut:
+    """Resolve stored answer evidence against real code_chunks rows with graceful fallback."""
+    ev_file = (evidence_file or "").strip()
+    ev_snippet = (evidence_snippet or "").strip()
+
+    if repo_chunks:
+        # 1. Exact file + snippet containment match
+        if ev_file and ev_snippet:
+            for chunk in repo_chunks:
+                c_file = str(chunk.get("file_path") or "")
+                c_content = str(chunk.get("content") or "")
+                if c_file == ev_file and ev_snippet in c_content:
+                    return EvidenceOut(
+                        file=c_file,
+                        snippet=ev_snippet,
+                        start_line=chunk.get("start_line"),
+                        end_line=chunk.get("end_line"),
+                        full_content=c_content,
+                        fallback_used=False,
+                    )
+
+        # 2. Match by file path if snippet was slightly reformatted
+        if ev_file:
+            for chunk in repo_chunks:
+                c_file = str(chunk.get("file_path") or "")
+                c_content = str(chunk.get("content") or "")
+                if c_file == ev_file:
+                    return EvidenceOut(
+                        file=c_file,
+                        snippet=ev_snippet or c_content,
+                        start_line=chunk.get("start_line"),
+                        end_line=chunk.get("end_line"),
+                        full_content=c_content,
+                        fallback_used=not bool(ev_snippet),
+                    )
+
+        # 3. Graceful fallback to first available chunk
+        top = repo_chunks[0]
+        top_content = str(top.get("content") or "")
+        return EvidenceOut(
+            file=ev_file or str(top.get("file_path") or "Repository chunk"),
+            snippet=ev_snippet or top_content,
+            start_line=top.get("start_line"),
+            end_line=top.get("end_line"),
+            full_content=top_content,
+            fallback_used=True,
+        )
+
+    return EvidenceOut(
+        file=ev_file or "Unavailable",
+        snippet=ev_snippet or "// No indexed code chunks found for this repository.",
+        start_line=None,
+        end_line=None,
+        full_content=None,
+        fallback_used=True,
+    )
+
+
+def _load_repo_chunks(repo_id: str, limit: int = 300) -> list[dict]:
+    supabase = get_supabase_client()
+    res = (
+        supabase.table("code_chunks")
+        .select("id, file_path, start_line, end_line, content")
+        .eq("repo_id", repo_id)
+        .limit(limit)
+        .execute()
+    )
+    return res.data or []
+
+
+def _select_uncovered_chunks(
+    repo_id: str, covered_files: list[str], covered_topics: list[str], max_chunks: int = 10
+) -> list[dict]:
+    """Pick fresh chunks prioritizing uncovered files/modules and uncovered engineering angles."""
+    all_chunks = _load_repo_chunks(repo_id, limit=200)
+    covered_set = set(covered_files)
+    uncovered_file_chunks = [c for c in all_chunks if c.get("file_path") not in covered_set]
+
+    query_hint = (
+        "security validation edge cases error handling concurrency scaling data flow"
+        if len(covered_topics) > 1
+        else "database queries input validation error handling"
+    )
+    semantic_matches = retrieve_chunks(repo_id, query_hint, match_count=8)
+
+    seen_ids: set[str] = set()
+    chosen: list[dict] = []
+
+    for chunk in uncovered_file_chunks:
+        cid = str(chunk.get("id"))
+        if cid not in seen_ids:
+            seen_ids.add(cid)
+            chosen.append(chunk)
+            if len(chosen) >= 6:
+                break
+
+    for chunk in semantic_matches:
+        cid = str(chunk.get("id"))
+        if cid not in seen_ids:
+            seen_ids.add(cid)
+            chosen.append(chunk)
+            if len(chosen) >= max_chunks:
+                break
+
+    if len(chosen) < max_chunks:
+        for chunk in all_chunks:
+            cid = str(chunk.get("id"))
+            if cid not in seen_ids:
+                seen_ids.add(cid)
+                chosen.append(chunk)
+                if len(chosen) >= max_chunks:
+                    break
+
+    return chosen
 
 
 @router.post("", response_model=InterviewCreateResponse)
@@ -99,7 +224,12 @@ def create_interview(
             detail="Repository must be indexed and ready before starting an interview.",
         )
 
-    chunks = retrieve_key_chunks_for_interview(payload.repo_id)
+    prefs = load_user_preferences(user_id)
+    target_questions = payload.target_questions or prefs.target_question_count
+    adaptive_cap = max(target_questions, prefs.adaptive_cap)
+    question_depth = payload.question_depth or prefs.question_depth
+
+    chunks = retrieve_key_chunks_for_interview(payload.repo_id, per_query=3, max_total=10)
     if not chunks:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -107,7 +237,7 @@ def create_interview(
         )
 
     try:
-        generated_questions = generate_interview_questions(chunks)
+        opening_q = generate_opening_question(chunks, question_depth=question_depth)
     except LLMJSONError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
@@ -129,29 +259,30 @@ def create_interview(
         )
 
     interview = interview_res.data[0]
-    question_rows = [
-        {
-            "interview_id": interview["id"],
-            "order_no": idx,
-            "parent_question_id": None,
-            "topic": q["topic"],
-            "question_text": q["question"],
-        }
-        for idx, q in enumerate(generated_questions, start=1)
-    ]
-
-    q_res = supabase.table("questions").insert(question_rows).execute()
-    inserted_questions = _sort_questions(q_res.data or [])
-    if not inserted_questions:
+    q_res = (
+        supabase.table("questions")
+        .insert(
+            {
+                "interview_id": interview["id"],
+                "order_no": 1,
+                "parent_question_id": None,
+                "topic": opening_q["topic"],
+                "question_text": opening_q["question"],
+            }
+        )
+        .execute()
+    )
+    if not q_res.data:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to store interview questions.",
+            detail="Failed to store opening interview question.",
         )
 
-    first_q = inserted_questions[0]
+    first_q = q_res.data[0]
     return InterviewCreateResponse(
         interview_id=interview["id"],
-        total=5,
+        total=target_questions,
+        adaptive_cap=adaptive_cap,
         question=QuestionOut(
             id=first_q["id"],
             order_no=first_q["order_no"],
@@ -229,20 +360,7 @@ def submit_answer(
     combined_query = f"{question['question_text']}\n\n{answer_text}"
     chunks = retrieve_chunks(interview["repo_id"], combined_query, match_count=4)
     if not chunks:
-        fallback_res = (
-            supabase.table("code_chunks")
-            .select("id, file_path, start_line, end_line, content")
-            .eq("repo_id", interview["repo_id"])
-            .limit(4)
-            .execute()
-        )
-        chunks = fallback_res.data or []
-
-    if not chunks:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No code chunks available to evaluate this answer.",
-        )
+        chunks = _load_repo_chunks(interview["repo_id"], limit=4)
 
     try:
         evaluation = evaluate_student_answer(question["question_text"], answer_text, chunks)
@@ -266,18 +384,52 @@ def submit_answer(
         }
     ).execute()
 
-    # Check if a follow-up should be created (max 1 follow-up per parent, never for a follow-up)
-    is_follow_up = question.get("parent_question_id") is not None
-    existing_follow_up_res = (
+    prefs = load_user_preferences(user_id)
+    target_questions = prefs.target_question_count
+    adaptive_cap = max(target_questions, prefs.adaptive_cap)
+
+    all_q_res = (
         supabase.table("questions")
-        .select("id")
-        .eq("parent_question_id", question["id"])
-        .limit(1)
+        .select("*")
+        .eq("interview_id", interview_id)
         .execute()
     )
-    has_follow_up = bool(existing_follow_up_res.data)
+    all_questions = _sort_questions(all_q_res.data or [])
+    q_ids = [q["id"] for q in all_questions]
+    all_ans_res = (
+        supabase.table("answers")
+        .select("*")
+        .in_("question_id", q_ids)
+        .execute()
+    )
+    all_answers = all_ans_res.data or []
+    answers_by_qid = {a["question_id"]: a for a in all_answers}
 
-    if evaluation.get("follow_up") and not is_follow_up and not has_follow_up:
+    is_follow_up = question.get("parent_question_id") is not None
+    has_follow_up = any(
+        q.get("parent_question_id") == question["id"] for q in all_questions
+    )
+    main_questions = [q for q in all_questions if q.get("parent_question_id") is None]
+    main_count = len(main_questions)
+    total_q_count = len(all_questions)
+
+    should_follow_up = (
+        prefs.auto_follow_up
+        and not is_follow_up
+        and not has_follow_up
+        and total_q_count < adaptive_cap
+        and (
+            bool(evaluation.get("follow_up"))
+            or scores["code_evidence"] < 5.5
+            or scores["depth"] < 5.5
+        )
+    )
+
+    if should_follow_up:
+        follow_up_text = evaluation.get("follow_up") or (
+            f"Point to the exact function or control flow in {evidence['file']} that supports your answer above, "
+            "and explain what happens if that step fails."
+        )
         follow_up_insert = (
             supabase.table("questions")
             .insert(
@@ -286,7 +438,7 @@ def submit_answer(
                     "order_no": question["order_no"],
                     "parent_question_id": question["id"],
                     "topic": question.get("topic"),
-                    "question_text": evaluation["follow_up"],
+                    "question_text": follow_up_text,
                 }
             )
             .execute()
@@ -300,17 +452,91 @@ def submit_answer(
             topic=follow_up_q.get("topic"),
         )
     else:
-        next_main_res = (
-            supabase.table("questions")
-            .select("*")
-            .eq("interview_id", interview_id)
-            .is_("parent_question_id", "null")
-            .eq("order_no", int(question["order_no"]) + 1)
-            .limit(1)
-            .execute()
+        # Check if an unanswered pre-existing main question exists
+        next_existing = next(
+            (
+                q
+                for q in main_questions
+                if int(q["order_no"]) > int(question["order_no"])
+                and q["id"] not in answers_by_qid
+            ),
+            None,
         )
-        if next_main_res.data:
-            next_q = next_main_res.data[0]
+
+        if next_existing:
+            next_step = NextStepInfo(
+                type="next_question",
+                question_id=next_existing["id"],
+                question_text=next_existing["question_text"],
+                order_no=next_existing["order_no"],
+                topic=next_existing.get("topic"),
+            )
+        elif main_count < target_questions and total_q_count < adaptive_cap:
+            covered_topics = [str(q.get("topic") or "General") for q in main_questions]
+            covered_files = [
+                str(a.get("evidence_file") or "")
+                for a in all_answers
+                if a.get("evidence_file")
+            ]
+            avgs = _compute_rubric_averages(all_answers)
+            weak_criteria = [
+                name
+                for name, val in [
+                    ("correctness", avgs.correctness),
+                    ("depth", avgs.depth),
+                    ("code_evidence", avgs.code_evidence),
+                    ("clarity", avgs.clarity),
+                ]
+                if val < 6.5
+            ]
+            previous_qa = [
+                {
+                    "topic": q.get("topic"),
+                    "question": q["question_text"],
+                    "answer": answers_by_qid[q["id"]]["answer_text"],
+                    "scores": {
+                        "correctness": answers_by_qid[q["id"]].get("score_correctness"),
+                        "depth": answers_by_qid[q["id"]].get("score_depth"),
+                        "code_evidence": answers_by_qid[q["id"]].get("score_code_evidence"),
+                        "clarity": answers_by_qid[q["id"]].get("score_clarity"),
+                    },
+                }
+                for q in all_questions
+                if q["id"] in answers_by_qid
+            ]
+
+            next_chunks = _select_uncovered_chunks(
+                interview["repo_id"], covered_files, covered_topics, max_chunks=10
+            )
+            try:
+                next_q_data = generate_adaptive_next_question(
+                    chunks=next_chunks,
+                    covered_topics=covered_topics,
+                    covered_files=covered_files,
+                    previous_qa=previous_qa,
+                    weak_criteria=weak_criteria,
+                    question_depth=prefs.question_depth,
+                )
+            except LLMJSONError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+                ) from exc
+
+            next_order = max((int(q["order_no"]) for q in main_questions), default=0) + 1
+            inserted = (
+                supabase.table("questions")
+                .insert(
+                    {
+                        "interview_id": interview_id,
+                        "order_no": next_order,
+                        "parent_question_id": None,
+                        "topic": next_q_data["topic"],
+                        "question_text": next_q_data["question"],
+                    }
+                )
+                .execute()
+            )
+            next_q = inserted.data[0]
             next_step = NextStepInfo(
                 type="next_question",
                 question_id=next_q["id"],
@@ -319,32 +545,14 @@ def submit_answer(
                 topic=next_q.get("topic"),
             )
         else:
-            all_q_res = (
-                supabase.table("questions")
-                .select("id")
-                .eq("interview_id", interview_id)
-                .execute()
+            overall = (
+                round(sum(_compute_answer_average(a) for a in all_answers) / len(all_answers), 2)
+                if all_answers
+                else 0.0
             )
-            q_ids = [item["id"] for item in (all_q_res.data or [])]
-            all_ans_res = (
-                supabase.table("answers")
-                .select("score_correctness, score_depth, score_code_evidence, score_clarity")
-                .in_("question_id", q_ids)
-                .execute()
-            )
-            all_answers = all_ans_res.data or []
-            if all_answers:
-                overall = round(
-                    sum(_compute_answer_average(a) for a in all_answers) / len(all_answers),
-                    2,
-                )
-            else:
-                overall = 0.0
-
             supabase.table("interviews").update(
                 {"status": "completed", "overall_score": overall}
             ).eq("id", interview_id).eq("user_id", user_id).execute()
-
             next_step = NextStepInfo(type="finished")
 
     return AnswerSubmitResponse(
@@ -396,6 +604,9 @@ def get_interview(interview_id: str, user_id: str = Depends(get_current_user_id)
         for ans in ans_res.data or []:
             answers_by_qid[ans["question_id"]] = ans
 
+    repo_chunks = _load_repo_chunks(interview["repo_id"], limit=300) if answers_by_qid else []
+    prefs = load_user_preferences(user_id)
+
     question_items: list[QuestionWithAnswerOut] = []
     current_question: QuestionOut | None = None
 
@@ -403,6 +614,11 @@ def get_interview(interview_id: str, user_id: str = Depends(get_current_user_id)
         ans = answers_by_qid.get(q["id"])
         ans_out = None
         if ans:
+            resolved_ev = _resolve_evidence(
+                ans.get("evidence_file"),
+                ans.get("evidence_snippet"),
+                repo_chunks,
+            )
             ans_out = AnswerDetailOut(
                 id=ans["id"],
                 question_id=ans["question_id"],
@@ -414,10 +630,7 @@ def get_interview(interview_id: str, user_id: str = Depends(get_current_user_id)
                     clarity=float(ans.get("score_clarity") or 0),
                 ),
                 feedback=ans.get("feedback") or "",
-                evidence=EvidenceOut(
-                    file=ans.get("evidence_file") or "",
-                    snippet=ans.get("evidence_snippet") or "",
-                ),
+                evidence=resolved_ev,
                 created_at=ans.get("created_at"),
             )
         elif current_question is None and interview["status"] == "in_progress":
@@ -441,6 +654,8 @@ def get_interview(interview_id: str, user_id: str = Depends(get_current_user_id)
         )
 
     main_count = sum(1 for q in questions if q.get("parent_question_id") is None)
+    target_questions = max(main_count, prefs.target_question_count)
+    adaptive_cap = max(target_questions, prefs.adaptive_cap)
 
     return InterviewDetailResponse(
         id=interview["id"],
@@ -450,6 +665,9 @@ def get_interview(interview_id: str, user_id: str = Depends(get_current_user_id)
         overall_score=interview.get("overall_score"),
         created_at=interview.get("created_at"),
         total_main_questions=main_count,
+        target_questions=target_questions,
+        adaptive_cap=adaptive_cap,
+        answered_count=len(answers_by_qid),
         questions=question_items,
         current_question=current_question,
     )
@@ -498,6 +716,8 @@ def get_interview_report(interview_id: str, user_id: str = Depends(get_current_u
         for ans in all_answers:
             answers_by_qid[ans["question_id"]] = ans
 
+    repo_chunks = _load_repo_chunks(interview["repo_id"], limit=300) if all_answers else []
+
     rubric_averages = _compute_rubric_averages(all_answers)
     overall_score = (
         round(sum(_compute_answer_average(a) for a in all_answers) / len(all_answers), 2)
@@ -518,9 +738,13 @@ def get_interview_report(interview_id: str, user_id: str = Depends(get_current_u
         avg = _compute_answer_average(ans)
         topic_scores[topic].append(avg)
 
-        ev_file = ans.get("evidence_file") or ""
-        if ev_file and ev_file not in topic_files[topic]:
-            topic_files[topic].append(ev_file)
+        resolved_ev = _resolve_evidence(
+            ans.get("evidence_file"),
+            ans.get("evidence_snippet"),
+            repo_chunks,
+        )
+        if resolved_ev.file and resolved_ev.file not in topic_files[topic]:
+            topic_files[topic].append(resolved_ev.file)
 
         report_items.append(
             ReportAnswerItem(
@@ -537,10 +761,7 @@ def get_interview_report(interview_id: str, user_id: str = Depends(get_current_u
                     clarity=float(ans.get("score_clarity") or 0),
                 ),
                 feedback=ans.get("feedback") or "",
-                evidence=EvidenceOut(
-                    file=ev_file,
-                    snippet=ans.get("evidence_snippet") or "",
-                ),
+                evidence=resolved_ev,
             )
         )
 

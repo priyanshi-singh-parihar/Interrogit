@@ -8,7 +8,6 @@ import {
   ChevronDown,
   ChevronUp,
   CheckCircle2,
-  FileCode2,
   Loader2,
   AlertTriangle,
   ListChecks,
@@ -17,6 +16,7 @@ import Sidebar from "@/components/Sidebar";
 import TopBar from "@/components/TopBar";
 import ScoreBars from "@/components/ScoreBars";
 import RubricModal from "@/components/RubricModal";
+import { CodeEvidenceBlock } from "@/components/EvidencePanel";
 import { useRequireAuth } from "@/lib/supabase";
 import { ApiError, getInterviewReport, type InterviewReport } from "@/lib/api";
 
@@ -280,17 +280,7 @@ export default function ReportPage() {
                                 </p>
                               </div>
 
-                              <div>
-                                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#5C5C57]">
-                                  <FileCode2 className="h-3.5 w-3.5" />
-                                  <span className="font-mono">
-                                    {item.evidence.file || "Code Evidence"}
-                                  </span>
-                                </div>
-                                <pre className="mt-2 max-h-56 overflow-auto rounded-xl border border-[#E5E4DF] bg-[#1F1F1D] p-4 font-mono text-xs leading-relaxed text-[#FAF9F6]">
-                                  <code>{item.evidence.snippet}</code>
-                                </pre>
-                              </div>
+                              <CodeEvidenceBlock evidence={item.evidence} />
                             </div>
                           )}
                         </div>

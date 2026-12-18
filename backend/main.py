@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import config
 from routers.interviews import router as interviews_router
+from routers.me import router as me_router
 from routers.progress import router as progress_router
 from routers.repos import router as repos_router
 
@@ -22,6 +23,7 @@ app.add_middleware(
 app.include_router(repos_router)
 app.include_router(interviews_router)
 app.include_router(progress_router)
+app.include_router(me_router)
 
 
 @app.get("/health")
