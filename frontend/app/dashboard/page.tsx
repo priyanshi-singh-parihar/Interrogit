@@ -25,7 +25,6 @@ import {
   createRepo,
   deleteRepo,
   getProgress,
-  getRepo,
   getRepos,
   reindexRepo,
   type Repo,
@@ -93,15 +92,13 @@ export default function DashboardPage() {
 
   const loadDashboardData = useCallback(async () => {
     try {
-      const repoList = await getRepos();
+      const [repoList, progressRes] = await Promise.all([
+        getRepos(),
+        getProgress().catch(() => ({ interviews: [], weak_topics_summary: [] })),
+      ]);
       setRepos(repoList);
       setApiStatus("ready");
       setLoadError(null);
-
-      const [progressRes, repoDetails] = await Promise.all([
-        getProgress().catch(() => ({ interviews: [], weak_topics_summary: [] })),
-        Promise.all(repoList.slice(0, 12).map((r) => getRepo(r.id).catch(() => null))),
-      ]);
 
       setCompletedCount(progressRes.interviews.length);
       if (progressRes.interviews.length > 0) {
@@ -115,13 +112,13 @@ export default function DashboardPage() {
       setTopWeakTopic(progressRes.weak_topics_summary?.[0]?.topic ?? null);
 
       const runs: DashboardInterviewRow[] = [];
-      for (const detail of repoDetails) {
-        if (!detail || !detail.interviews) continue;
-        for (const item of detail.interviews) {
+      for (const repo of repoList) {
+        if (!repo.interviews) continue;
+        for (const item of repo.interviews) {
           runs.push({
             id: item.id,
-            repo_id: detail.id,
-            repo_name: detail.name,
+            repo_id: repo.id,
+            repo_name: repo.name,
             status: item.status,
             overall_score: item.overall_score,
             created_at: item.created_at,

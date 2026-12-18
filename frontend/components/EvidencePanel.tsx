@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -88,7 +88,14 @@ export function CodeEvidenceBlock({
       ? evidence.full_content
       : evidence.snippet || evidence.full_content || "";
 
-  const lines = displayedCode ? displayedCode.split(/\r?\n/) : [];
+  const lines = useMemo(
+    () => (displayedCode ? displayedCode.split(/\r?\n/) : []),
+    [displayedCode]
+  );
+  const highlightedLines = useMemo(
+    () => lines.map((line) => highlightLine(line)),
+    [lines]
+  );
   const baseLineNo = evidence.start_line ?? 1;
 
   const handleCopy = async () => {
@@ -205,12 +212,12 @@ export function CodeEvidenceBlock({
           } overflow-auto rounded-xl border border-[#E5E4DF] bg-[#1F1F1D] p-3 font-mono text-xs leading-relaxed text-[#FAF9F6]`}
         >
           <code>
-            {lines.map((line, idx) => (
+            {highlightedLines.map((renderedLine, idx) => (
               <div key={idx} className="flex gap-3 hover:bg-white/5 px-1 rounded">
                 <span className="w-8 shrink-0 select-none text-right text-[#6B6B65]">
                   {baseLineNo + idx}
                 </span>
-                <span className="whitespace-pre">{highlightLine(line)}</span>
+                <span className="whitespace-pre">{renderedLine}</span>
               </div>
             ))}
           </code>

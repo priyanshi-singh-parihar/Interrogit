@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Search, TerminalSquare } from "lucide-react";
-import { getRepos } from "@/lib/api";
+import { checkApiHealth } from "@/lib/api";
 
 interface TopBarProps {
   breadcrumb: string;
@@ -23,9 +23,9 @@ export default function TopBar({
   useEffect(() => {
     if (apiStatus) return;
     let active = true;
-    getRepos()
-      .then(() => {
-        if (active) setProbedStatus("ready");
+    checkApiHealth()
+      .then((ok) => {
+        if (active) setProbedStatus(ok ? "ready" : "offline");
       })
       .catch(() => {
         if (active) setProbedStatus("offline");

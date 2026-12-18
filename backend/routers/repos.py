@@ -151,20 +151,56 @@ def list_repos(user_id: str = Depends(get_current_user_id)):
         .execute()
     )
     repos = res.data or []
-    output: list[RepoOut] = []
-    for repo in repos:
-        output.append(
-            RepoOut(
-                id=repo["id"],
-                github_url=repo["github_url"],
-                name=repo["name"],
-                status=repo["status"],
-                created_at=repo.get("created_at"),
-                chunk_count=_get_chunk_count(repo["id"]),
-                failure_message=_failure_message_for_status(repo["status"]),
+    if not repos:
+        return []
+
+    repo_ids = [r["id"] for r in repos]
+    chunk_counts: dict[str, int] = {rid: 0 for rid in repo_ids}
+    chunks_res = (
+        supabase.table("code_chunks")
+        .select("repo_id")
+        .in_("repo_id", repo_ids)
+        .execute()
+    )
+    for row in chunks_res.data or []:
+        rid = row.get("repo_id")
+        if rid in chunk_counts:
+            chunk_counts[rid] += 1
+
+    interviews_by_repo: dict[str, list[RepoInterviewSummary]] = {rid: [] for rid in repo_ids}
+    iv_res = (
+        supabase.table("interviews")
+        .select("id, repo_id, status, overall_score, created_at")
+        .eq("user_id", user_id)
+        .in_("repo_id", repo_ids)
+        .order("created_at", desc=True)
+        .execute()
+    )
+    for item in iv_res.data or []:
+        rid = item.get("repo_id")
+        if rid in interviews_by_repo:
+            interviews_by_repo[rid].append(
+                RepoInterviewSummary(
+                    id=item["id"],
+                    status=item["status"],
+                    overall_score=item.get("overall_score"),
+                    created_at=item.get("created_at"),
+                )
             )
+
+    return [
+        RepoOut(
+            id=repo["id"],
+            github_url=repo["github_url"],
+            name=repo["name"],
+            status=repo["status"],
+            created_at=repo.get("created_at"),
+            chunk_count=chunk_counts.get(repo["id"], 0),
+            failure_message=_failure_message_for_status(repo["status"]),
+            interviews=interviews_by_repo.get(repo["id"], []),
         )
-    return output
+        for repo in repos
+    ]
 
 
 @router.get("/{repo_id}", response_model=RepoOut)

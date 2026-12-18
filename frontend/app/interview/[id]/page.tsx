@@ -91,7 +91,7 @@ export default function InterviewPage() {
     }
   };
 
-  const handleContinue = async () => {
+  const handleContinue = () => {
     if (!evaluation || !interviewId) return;
 
     if (evaluation.next.type === "finished") {
@@ -99,20 +99,55 @@ export default function InterviewPage() {
       return;
     }
 
+    const answeredText = answerText.trim();
+    const prevQ = currentQuestion;
+
     if (evaluation.next.question_id && evaluation.next.question_text && evaluation.next.order_no) {
-      setCurrentQuestion({
+      const nextQ: Question = {
         id: evaluation.next.question_id,
         order_no: evaluation.next.order_no,
         topic: evaluation.next.topic ?? null,
         question_text: evaluation.next.question_text,
         parent_question_id:
-          evaluation.next.type === "follow_up" ? currentQuestion?.id ?? "follow-up" : null,
-      });
+          evaluation.next.type === "follow_up" ? prevQ?.id ?? "follow-up" : null,
+      };
+      setCurrentQuestion(nextQ);
+
+      if (prevQ) {
+        setInterview((prev) => {
+          if (!prev) return prev;
+          const updatedQuestions = prev.questions.map((q) =>
+            q.id === prevQ.id
+              ? {
+                  ...q,
+                  answer: {
+                    id: `local-${prevQ.id}`,
+                    question_id: prevQ.id,
+                    answer_text: answeredText,
+                    scores: evaluation.scores,
+                    feedback: evaluation.feedback,
+                    evidence: evaluation.evidence,
+                    created_at: new Date().toISOString(),
+                  },
+                }
+              : q
+          );
+          if (!updatedQuestions.some((q) => q.id === nextQ.id)) {
+            updatedQuestions.push({ ...nextQ, answer: null });
+          }
+          return {
+            ...prev,
+            answered_count: prev.answered_count + 1,
+            questions: updatedQuestions,
+            current_question: nextQ,
+          };
+        });
+      }
     }
+
     setAnswerText("");
     setEvaluation(null);
     setSubmitError(null);
-    await loadInterview();
   };
 
   const handleFinishEarly = async () => {

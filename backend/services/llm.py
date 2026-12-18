@@ -20,11 +20,16 @@ QUESTION_SYSTEM_PROMPT = (
 )
 
 EVALUATOR_SYSTEM_PROMPT = (
-    "You are evaluating a student's answer about their own project. Use ONLY the code snippets "
-    "provided as evidence. If the code does not show enough to judge, say 'not enough evidence' "
-    "instead of guessing. Score 0-10 for: correctness, depth, code_evidence, clarity. If the "
-    "answer is vague or contradicts the code, write ONE follow-up question; otherwise set follow_up "
-    'to null. Return ONLY valid JSON: {"scores":{"correctness":0,"depth":0,"code_evidence":0,'
+    "You are a strict senior technical interviewer evaluating a student's answer about their own project. "
+    "Use ONLY the code snippets provided as evidence. If the code does not show enough to judge, say "
+    "'not enough evidence' instead of guessing. Score 0-10 strictly for: correctness, depth, code_evidence, clarity. "
+    "Scoring anchor: 0-2 wrong/empty; 3-4 vague, one-liner, or missing half the question; "
+    "5-6 partially correct but misses edge cases, failure handling, or exact code details; "
+    "7-8 solid and accurate with real symbol/file references; 9-10 rare, complete mastery covering every part "
+    "of the question, edge cases, and trade-offs. NEVER give 9 or 10 to a short, incomplete, or partial answer. "
+    "If the answer is incomplete, vague, misses part of the question, or contradicts the code, write ONE sharp "
+    "follow_up question targeting what was missed; otherwise set follow_up to null. "
+    'Return ONLY valid JSON: {"scores":{"correctness":0,"depth":0,"code_evidence":0,'
     '"clarity":0},"feedback":"...","evidence":{"file":"...","snippet":"..."},"follow_up":null}'
 )
 
@@ -69,7 +74,9 @@ def _format_chunks(chunks: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
-def _call_gemini_json(system_prompt: str, user_prompt: str, model_name: str) -> dict:
+def _call_gemini_json(
+    system_prompt: str, user_prompt: str, model_name: str, temperature: float = 0.3
+) -> dict:
     client = _get_genai_client()
     max_json_attempts = 2
 
@@ -85,7 +92,7 @@ def _call_gemini_json(system_prompt: str, user_prompt: str, model_name: str) -> 
                     config=types.GenerateContentConfig(
                         system_instruction=system_prompt,
                         response_mime_type="application/json",
-                        temperature=0.3,
+                        temperature=temperature,
                     ),
                 )
                 raw_text = getattr(response, "text", "") or ""
@@ -233,14 +240,23 @@ def generate_adaptive_next_question(
 
 
 def evaluate_answer_with_llm(question_text: str, answer_text: str, chunks: list[dict]) -> dict:
-    """Evaluate a student's answer against retrieved code chunks using Gemini."""
+    """Evaluate a student's answer strictly against retrieved code chunks using Gemini."""
     snippets_text = _format_chunks(chunks)
+    word_count = len(answer_text.split())
     user_prompt = (
         f"Question:\n{question_text}\n\n"
-        f"Student Answer:\n{answer_text}\n\n"
-        f"Retrieved Code Snippets:\n{snippets_text}"
+        f"Student Answer ({word_count} words):\n{answer_text}\n\n"
+        f"Retrieved Code Snippets:\n{snippets_text}\n\n"
+        "Grading instructions:\n"
+        "1. Break down every part of the Question. Check which parts the student actually explained.\n"
+        "2. If the student left out half the answer, skipped edge cases/failure handling, or did not cite "
+        "specific symbols/logic from the snippets, cap depth and code_evidence at 5 or below and explain "
+        "explicitly what was missing in feedback.\n"
+        "3. Only award 9-10 when the answer is thorough, accurate, and grounded in exact code details."
     )
-    return _call_gemini_json(EVALUATOR_SYSTEM_PROMPT, user_prompt, config.MODEL_MAIN)
+    return _call_gemini_json(
+        EVALUATOR_SYSTEM_PROMPT, user_prompt, config.MODEL_MAIN, temperature=0.1
+    )
 
 
 def format_lite_model_name() -> str:

@@ -153,6 +153,25 @@ def _load_repo_chunks(repo_id: str, limit: int = 300) -> list[dict]:
     return res.data or []
 
 
+def _load_repo_chunks_for_answers(repo_id: str, answers: list[dict]) -> list[dict]:
+    """Fetch only chunks matching cited evidence files (with tiny fallback) instead of all 300 chunks."""
+    if not answers:
+        return []
+    files = list({str(a.get("evidence_file") or "").strip() for a in answers if a.get("evidence_file")})
+    supabase = get_supabase_client()
+    if files:
+        res = (
+            supabase.table("code_chunks")
+            .select("id, file_path, start_line, end_line, content")
+            .eq("repo_id", repo_id)
+            .in_("file_path", files)
+            .execute()
+        )
+        if res.data:
+            return res.data
+    return _load_repo_chunks(repo_id, limit=5)
+
+
 def _select_uncovered_chunks(
     repo_id: str, covered_files: list[str], covered_topics: list[str], max_chunks: int = 10
 ) -> list[dict]:
@@ -656,7 +675,9 @@ def get_interview(interview_id: str, user_id: str = Depends(get_current_user_id)
         for ans in ans_res.data or []:
             answers_by_qid[ans["question_id"]] = ans
 
-    repo_chunks = _load_repo_chunks(interview["repo_id"], limit=300) if answers_by_qid else []
+    repo_chunks = _load_repo_chunks_for_answers(
+        interview["repo_id"], list(answers_by_qid.values())
+    )
     prefs = load_user_preferences(user_id)
 
     question_items: list[QuestionWithAnswerOut] = []
@@ -768,7 +789,7 @@ def get_interview_report(interview_id: str, user_id: str = Depends(get_current_u
         for ans in all_answers:
             answers_by_qid[ans["question_id"]] = ans
 
-    repo_chunks = _load_repo_chunks(interview["repo_id"], limit=300) if all_answers else []
+    repo_chunks = _load_repo_chunks_for_answers(interview["repo_id"], all_answers)
 
     rubric_averages = _compute_rubric_averages(all_answers)
     overall_score = (
