@@ -103,12 +103,17 @@ def _call_gemini_json(system_prompt: str, user_prompt: str, model_name: str) -> 
 
 
 def generate_interview_questions(chunks: list[dict]) -> list[dict]:
-    """Generate 5 code-grounded interview questions from retrieved chunks."""
+    """Generate 5 deep, code-grounded interview questions from retrieved chunks."""
     snippets_text = _format_chunks(chunks)
     user_prompt = (
         "Here are the code snippets from the student's repository:\n\n"
         f"{snippets_text}\n\n"
-        "Generate exactly 5 project-specific technical interview questions."
+        "Generate exactly 5 deep, project-specific technical interview questions.\n"
+        "Quality bar for every question:\n"
+        "- Name the exact file path and function, route, query, or class visible in the snippets.\n"
+        "- Probe design trade-offs, failure modes, edge cases, security/validation boundaries, "
+        "state consistency, or scaling bottlenecks in that exact implementation.\n"
+        "- Do NOT ask surface-level 'what does X do' or generic textbook definitions."
     )
 
     data = _call_gemini_json(QUESTION_SYSTEM_PROMPT, user_prompt, config.MODEL_MAIN)

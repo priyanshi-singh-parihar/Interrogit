@@ -66,3 +66,10 @@ def embed_query(text: str) -> list[float]:
     """Embed a single retrieval query using the same model and 768 output dimension."""
     vectors = _embed_with_retry(text, task_type="RETRIEVAL_QUERY")
     return vectors[0]
+
+
+def embed_queries(texts: list[str]) -> list[list[float]]:
+    """Embed multiple retrieval queries in one batched API call."""
+    if not texts:
+        return []
+    return _embed_with_retry(texts, task_type="RETRIEVAL_QUERY")

@@ -1,5 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from db import get_supabase_client
-from services.embeddings import embed_query
+from services.embeddings import embed_queries, embed_query
 
 INTERVIEW_SEED_QUERIES = [
     "authentication",
@@ -10,9 +11,7 @@ INTERVIEW_SEED_QUERIES = [
 ]
 
 
-def retrieve_chunks(repo_id: str, query: str, match_count: int = 4) -> list[dict]:
-    """Embed a query and retrieve the top matching code chunks for a repository."""
-    query_vec = embed_query(query)
+def _query_rpc(repo_id: str, query_vec: list[float], match_count: int) -> list[dict]:
     supabase = get_supabase_client()
     result = supabase.rpc(
         "match_code_chunks",
@@ -25,20 +24,48 @@ def retrieve_chunks(repo_id: str, query: str, match_count: int = 4) -> list[dict
     return result.data or []
 
 
-def retrieve_key_chunks_for_interview(repo_id: str, per_query: int = 4, max_total: int = 15) -> list[dict]:
-    """Retrieve and de-duplicate key code chunks across five core engineering topics."""
-    seen_ids: set[str] = set()
-    collected: list[dict] = []
+def retrieve_chunks(repo_id: str, query: str, match_count: int = 4) -> list[dict]:
+    """Embed a query and retrieve the top matching code chunks for a repository."""
+    query_vec = embed_query(query)
+    return _query_rpc(repo_id, query_vec, match_count)
 
-    for topic_query in INTERVIEW_SEED_QUERIES:
-        matches = retrieve_chunks(repo_id, topic_query, match_count=per_query)
+
+def retrieve_key_chunks_for_interview(
+    repo_id: str, per_query: int = 4, max_total: int = 15
+) -> list[dict]:
+    """Retrieve diverse, de-duplicated key code chunks across core engineering topics."""
+    query_vecs = embed_queries(INTERVIEW_SEED_QUERIES)
+
+    with ThreadPoolExecutor(max_workers=len(query_vecs)) as pool:
+        per_topic_matches = list(
+            pool.map(lambda vec: _query_rpc(repo_id, vec, per_query), query_vecs)
+        )
+
+    seen_ids: set[str] = set()
+    file_counts: dict[str, int] = {}
+    collected: list[dict] = []
+    overflow: list[dict] = []
+
+    # First pass: cap chunks per file to keep context diverse across modules
+    for matches in per_topic_matches:
         for chunk in matches:
             chunk_id = str(chunk.get("id"))
-            if chunk_id not in seen_ids:
-                seen_ids.add(chunk_id)
+            if chunk_id in seen_ids:
+                continue
+            seen_ids.add(chunk_id)
+            file_path = str(chunk.get("file_path") or "")
+            if file_counts.get(file_path, 0) < 3:
+                file_counts[file_path] = file_counts.get(file_path, 0) + 1
                 collected.append(chunk)
                 if len(collected) >= max_total:
                     return collected
+            else:
+                overflow.append(chunk)
+
+    for chunk in overflow:
+        if len(collected) >= max_total:
+            break
+        collected.append(chunk)
 
     if not collected:
         supabase = get_supabase_client()
