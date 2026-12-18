@@ -8,9 +8,11 @@ import {
   ChevronDown,
   ChevronUp,
   CheckCircle2,
+  Download,
   Loader2,
   AlertTriangle,
   ListChecks,
+  Printer,
 } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
 import TopBar from "@/components/TopBar";
@@ -57,6 +59,50 @@ export default function ReportPage() {
     setExpandedIds((prev) => ({ ...prev, [qid]: !prev[qid] }));
   };
 
+  const handleDownloadMarkdown = () => {
+    if (!report) return;
+    const lines = [
+      `# Interrogit Interview Report — ${report.repo_name}`,
+      ``,
+      `- **Overall Score:** ${Number(report.overall_score).toFixed(1)} / 10`,
+      `- **Correctness:** ${Number(report.rubric_averages.correctness).toFixed(1)} / 10`,
+      `- **Depth:** ${Number(report.rubric_averages.depth).toFixed(1)} / 10`,
+      `- **Code Evidence:** ${Number(report.rubric_averages.code_evidence).toFixed(1)} / 10`,
+      `- **Clarity:** ${Number(report.rubric_averages.clarity).toFixed(1)} / 10`,
+      `- **Weak Topics:** ${report.weak_topics.length ? report.weak_topics.join(", ") : "None"}`,
+      ``,
+      `## Next Steps`,
+      ...report.next_steps.map((s) => `- ${s}`),
+      ``,
+      `## Answers & Code Evidence`,
+      ...report.answers.flatMap((a) => [
+        `### Q${a.order_no}${a.is_follow_up ? " (Follow-up)" : ""} [${a.topic || "General"}]`,
+        `**Question:** ${a.question_text}`,
+        ``,
+        `**Your Answer:** ${a.answer_text}`,
+        ``,
+        `**Scores:** Correctness ${a.scores.correctness}/10 · Depth ${a.scores.depth}/10 · Evidence ${a.scores.code_evidence}/10 · Clarity ${a.scores.clarity}/10`,
+        ``,
+        `**Feedback:** ${a.feedback}`,
+        ``,
+        `**Evidence (${a.evidence.file}):**`,
+        "```",
+        a.evidence.snippet,
+        "```",
+        ``,
+      ]),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `interrogit-report-${report.repo_name.replace("/", "-")}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   if (checking || !session) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#FAF9F6]">
@@ -81,12 +127,32 @@ export default function ReportPage() {
               <span>Back to Dashboard</span>
             </Link>
 
-            <Link
-              href="/progress"
-              className="rounded-xl border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1F1F1D] hover:bg-[#F2F1EC]"
-            >
-              View Progress Over Time
-            </Link>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <button
+                type="button"
+                disabled={!report}
+                onClick={handleDownloadMarkdown}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1F1F1D] hover:bg-[#F2F1EC] disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Download Markdown</span>
+              </button>
+              <button
+                type="button"
+                disabled={!report}
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1F1F1D] hover:bg-[#F2F1EC] disabled:opacity-40"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>Print / PDF</span>
+              </button>
+              <Link
+                href="/progress"
+                className="rounded-xl border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1F1F1D] hover:bg-[#F2F1EC]"
+              >
+                View Progress Over Time
+              </Link>
+            </div>
           </div>
 
           {loading ? (

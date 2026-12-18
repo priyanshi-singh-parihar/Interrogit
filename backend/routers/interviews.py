@@ -563,6 +563,58 @@ def submit_answer(
     )
 
 
+@router.post("/{interview_id}/finish")
+def finish_interview_early(interview_id: str, user_id: str = Depends(get_current_user_id)):
+    supabase = get_supabase_client()
+    interview_res = (
+        supabase.table("interviews")
+        .select("*")
+        .eq("id", interview_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if not interview_res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Interview not found.")
+
+    interview = interview_res.data[0]
+    if interview["status"] == "completed":
+        return {"status": "completed", "overall_score": interview.get("overall_score") or 0.0}
+
+    q_res = (
+        supabase.table("questions")
+        .select("id")
+        .eq("interview_id", interview_id)
+        .execute()
+    )
+    q_ids = [q["id"] for q in (q_res.data or [])]
+    all_answers: list[dict] = []
+    if q_ids:
+        ans_res = (
+            supabase.table("answers")
+            .select("score_correctness, score_depth, score_code_evidence, score_clarity")
+            .in_("question_id", q_ids)
+            .execute()
+        )
+        all_answers = ans_res.data or []
+
+    if not all_answers:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Answer at least one question before finishing the interview.",
+        )
+
+    overall = round(
+        sum(_compute_answer_average(a) for a in all_answers) / len(all_answers),
+        2,
+    )
+    supabase.table("interviews").update(
+        {"status": "completed", "overall_score": overall}
+    ).eq("id", interview_id).eq("user_id", user_id).execute()
+
+    return {"status": "completed", "overall_score": overall}
+
+
 @router.get("/{interview_id}", response_model=InterviewDetailResponse)
 def get_interview(interview_id: str, user_id: str = Depends(get_current_user_id)):
     supabase = get_supabase_client()

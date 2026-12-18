@@ -210,3 +210,104 @@ def get_repo(repo_id: str, user_id: str = Depends(get_current_user_id)):
         failure_message=_failure_message_for_status(repo["status"]),
         interviews=interviews,
     )
+
+
+@router.get("/{repo_id}/files")
+def get_repo_files(repo_id: str, user_id: str = Depends(get_current_user_id)):
+    supabase = get_supabase_client()
+    repo_res = (
+        supabase.table("repos")
+        .select("id")
+        .eq("id", repo_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if not repo_res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Repository not found.")
+
+    chunks_res = (
+        supabase.table("code_chunks")
+        .select("file_path, start_line, end_line")
+        .eq("repo_id", repo_id)
+        .execute()
+    )
+    by_file: dict[str, dict] = {}
+    for row in chunks_res.data or []:
+        path = str(row.get("file_path") or "")
+        if not path:
+            continue
+        start_l = row.get("start_line")
+        end_l = row.get("end_line")
+        entry = by_file.setdefault(
+            path,
+            {"file_path": path, "chunk_count": 0, "start_line": start_l, "end_line": end_l},
+        )
+        entry["chunk_count"] += 1
+        if start_l is not None and (entry["start_line"] is None or start_l < entry["start_line"]):
+            entry["start_line"] = start_l
+        if end_l is not None and (entry["end_line"] is None or end_l > entry["end_line"]):
+            entry["end_line"] = end_l
+
+    files = sorted(by_file.values(), key=lambda x: x["file_path"].lower())
+    return {"files": files}
+
+
+@router.post("/{repo_id}/reindex", response_model=RepoOut)
+def reindex_repo(
+    repo_id: str,
+    background_tasks: BackgroundTasks,
+    user_id: str = Depends(get_current_user_id),
+):
+    supabase = get_supabase_client()
+    res = (
+        supabase.table("repos")
+        .select("*")
+        .eq("id", repo_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if not res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Repository not found.")
+
+    repo = res.data[0]
+    try:
+        owner, repo_name, _ = parse_github_url(repo["github_url"])
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    supabase.table("repos").update({"status": "pending"}).eq("id", repo_id).eq(
+        "user_id", user_id
+    ).execute()
+    background_tasks.add_task(_index_repo_background, repo_id, owner, repo_name)
+
+    return RepoOut(
+        id=repo["id"],
+        github_url=repo["github_url"],
+        name=repo["name"],
+        status="pending",
+        created_at=repo.get("created_at"),
+        chunk_count=_get_chunk_count(repo_id),
+        failure_message=None,
+    )
+
+
+@router.delete("/{repo_id}")
+def delete_repo(repo_id: str, user_id: str = Depends(get_current_user_id)):
+    supabase = get_supabase_client()
+    res = (
+        supabase.table("repos")
+        .select("id")
+        .eq("id", repo_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if not res.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Repository not found.")
+
+    # Delete linked interviews first (cascades questions/answers), then repo (cascades code_chunks)
+    supabase.table("interviews").delete().eq("repo_id", repo_id).eq("user_id", user_id).execute()
+    supabase.table("repos").delete().eq("id", repo_id).eq("user_id", user_id).execute()
+    return {"status": "deleted"}

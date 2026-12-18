@@ -20,9 +20,10 @@ import {
 } from "recharts";
 import Sidebar from "@/components/Sidebar";
 import TopBar from "@/components/TopBar";
+import ScoreBars from "@/components/ScoreBars";
 import RubricModal from "@/components/RubricModal";
 import { useRequireAuth } from "@/lib/supabase";
-import { ApiError, getProgress, type ProgressResponse } from "@/lib/api";
+import { ApiError, getProgress, type ProgressResponse, type Scores } from "@/lib/api";
 
 export default function ProgressPage() {
   const { session, checking } = useRequireAuth();
@@ -61,6 +62,31 @@ export default function ProgressPage() {
       repo: item.repo_name,
       score: Number(item.overall_score),
     }));
+  }, [data]);
+
+  const aggregateRubric: Scores | null = useMemo(() => {
+    if (!data || data.interviews.length === 0) return null;
+    const n = data.interviews.length;
+    return {
+      correctness:
+        Math.round(
+          (data.interviews.reduce((s, i) => s + Number(i.rubric_averages.correctness), 0) / n) *
+            10
+        ) / 10,
+      depth:
+        Math.round(
+          (data.interviews.reduce((s, i) => s + Number(i.rubric_averages.depth), 0) / n) * 10
+        ) / 10,
+      code_evidence:
+        Math.round(
+          (data.interviews.reduce((s, i) => s + Number(i.rubric_averages.code_evidence), 0) / n) *
+            10
+        ) / 10,
+      clarity:
+        Math.round(
+          (data.interviews.reduce((s, i) => s + Number(i.rubric_averages.clarity), 0) / n) * 10
+        ) / 10,
+    };
   }, [data]);
 
   if (checking || !session) {
@@ -113,8 +139,9 @@ export default function ProgressPage() {
             </div>
           ) : (
             <>
-              {/* Recharts Line Chart */}
-              <section className="rounded-2xl border border-[#E5E4DF] bg-white p-6">
+              {/* Recharts Line Chart + Overall Rubric Averages */}
+              <div className="grid gap-6 lg:grid-cols-12">
+                <section className="rounded-2xl border border-[#E5E4DF] bg-white p-6 lg:col-span-8">
                 <div className="flex items-center justify-between border-b border-[#E5E4DF] pb-4">
                   <div className="flex items-center gap-2">
                     <BarChart3 className="h-4 w-4 text-[#4338CA]" />
@@ -177,6 +204,25 @@ export default function ProgressPage() {
                   </div>
                 )}
               </section>
+
+                <section className="rounded-2xl border border-[#E5E4DF] bg-white p-6 lg:col-span-4">
+                  <h2 className="text-base font-bold text-[#1F1F1D]">
+                    Cumulative Rubric Averages
+                  </h2>
+                  <p className="mt-1 text-xs text-[#6B6B65]">
+                    Across all {data.interviews.length} completed interviews
+                  </p>
+                  {aggregateRubric ? (
+                    <div className="mt-5">
+                      <ScoreBars scores={aggregateRubric} />
+                    </div>
+                  ) : (
+                    <p className="mt-6 text-sm text-[#6B6B65]">
+                      Complete an interview to see your cumulative rubric breakdown.
+                    </p>
+                  )}
+                </section>
+              </div>
 
               {/* Past Interviews Table */}
               <section className="rounded-2xl border border-[#E5E4DF] bg-white p-6">

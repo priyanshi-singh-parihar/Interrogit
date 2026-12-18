@@ -12,6 +12,8 @@ import {
   Loader2,
   Play,
   AlertTriangle,
+  RefreshCw,
+  Trash2,
 } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
 import TopBar from "@/components/TopBar";
@@ -21,9 +23,11 @@ import {
   ApiError,
   createInterview,
   createRepo,
+  deleteRepo,
   getProgress,
   getRepo,
   getRepos,
+  reindexRepo,
   type Repo,
 } from "@/lib/api";
 
@@ -69,6 +73,8 @@ export default function DashboardPage() {
   const [repos, setRepos] = useState<Repo[]>([]);
   const [recentRuns, setRecentRuns] = useState<DashboardInterviewRow[]>([]);
   const [completedCount, setCompletedCount] = useState(0);
+  const [averageScore, setAverageScore] = useState<number | null>(null);
+  const [topWeakTopic, setTopWeakTopic] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [apiStatus, setApiStatus] = useState<"checking" | "ready" | "offline">("checking");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -78,6 +84,8 @@ export default function DashboardPage() {
   const [repoFormError, setRepoFormError] = useState<string | null>(null);
 
   const [startingRepoId, setStartingRepoId] = useState<string | null>(null);
+  const [reindexingRepoId, setReindexingRepoId] = useState<string | null>(null);
+  const [deletingRepoId, setDeletingRepoId] = useState<string | null>(null);
   const [interviewError, setInterviewError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -96,6 +104,15 @@ export default function DashboardPage() {
       ]);
 
       setCompletedCount(progressRes.interviews.length);
+      if (progressRes.interviews.length > 0) {
+        const avg =
+          progressRes.interviews.reduce((sum, i) => sum + Number(i.overall_score || 0), 0) /
+          progressRes.interviews.length;
+        setAverageScore(Math.round(avg * 10) / 10);
+      } else {
+        setAverageScore(null);
+      }
+      setTopWeakTopic(progressRes.weak_topics_summary?.[0]?.topic ?? null);
 
       const runs: DashboardInterviewRow[] = [];
       for (const detail of repoDetails) {
@@ -185,6 +202,33 @@ export default function DashboardPage() {
         err instanceof ApiError ? err.message : "Failed to start interview."
       );
       setStartingRepoId(null);
+    }
+  };
+
+  const handleReindex = async (repoId: string) => {
+    setInterviewError(null);
+    setReindexingRepoId(repoId);
+    try {
+      await reindexRepo(repoId);
+      await loadDashboardData();
+    } catch (err) {
+      setInterviewError(err instanceof ApiError ? err.message : "Failed to re-index repository.");
+    } finally {
+      setReindexingRepoId(null);
+    }
+  };
+
+  const handleDeleteRepo = async (repo: Repo) => {
+    if (!window.confirm(`Delete ${repo.name} and all its interviews?`)) return;
+    setInterviewError(null);
+    setDeletingRepoId(repo.id);
+    try {
+      await deleteRepo(repo.id);
+      await loadDashboardData();
+    } catch (err) {
+      setInterviewError(err instanceof ApiError ? err.message : "Failed to delete repository.");
+    } finally {
+      setDeletingRepoId(null);
     }
   };
 
@@ -349,40 +393,61 @@ export default function DashboardPage() {
           </section>
 
           {/* Quick Actions Pill Row */}
-          <section className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleStartLatestOrFocus}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1F1F1D] transition hover:bg-[#F2F1EC]"
-            >
-              <Play className="h-3.5 w-3.5" />
-              <span>Start latest repo</span>
-            </button>
+          <section className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleStartLatestOrFocus}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1F1F1D] transition hover:bg-[#F2F1EC]"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>Start latest repo</span>
+              </button>
 
-            <Link
-              href="/progress#weak"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1F1F1D] transition hover:bg-[#F2F1EC]"
-            >
-              <AlertTriangle className="h-3.5 w-3.5 text-[#B91C1C]" />
-              <span>View weak topics</span>
-            </Link>
+              <Link
+                href="/progress#weak"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1F1F1D] transition hover:bg-[#F2F1EC]"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 text-[#B91C1C]" />
+                <span>View weak topics</span>
+              </Link>
 
-            <Link
-              href="/progress"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1F1F1D] transition hover:bg-[#F2F1EC]"
-            >
-              <BarChart3 className="h-3.5 w-3.5 text-[#4338CA]" />
-              <span>Open progress chart</span>
-            </Link>
+              <Link
+                href="/progress"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1F1F1D] transition hover:bg-[#F2F1EC]"
+              >
+                <BarChart3 className="h-3.5 w-3.5 text-[#4338CA]" />
+                <span>Open progress chart</span>
+              </Link>
 
-            <button
-              type="button"
-              onClick={() => setRubricOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1F1F1D] transition hover:bg-[#F2F1EC]"
-            >
-              <BookOpen className="h-3.5 w-3.5 text-[#B45309]" />
-              <span>Rubric guide</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setRubricOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E4DF] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1F1F1D] transition hover:bg-[#F2F1EC]"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-[#B45309]" />
+                <span>Rubric guide</span>
+              </button>
+            </div>
+
+            {!loading && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full border border-[#E5E4DF] bg-white px-3 py-1 font-medium text-[#5C5C57]">
+                  Avg score:{" "}
+                  <strong className="text-[#1F1F1D]">
+                    {averageScore !== null ? `${averageScore.toFixed(1)}/10` : "—"}
+                  </strong>
+                </span>
+                {topWeakTopic && (
+                  <Link
+                    href="/progress#weak"
+                    className="rounded-full bg-[#FEE2E2] px-3 py-1 font-semibold text-[#B91C1C] hover:opacity-90"
+                  >
+                    Focus: {topWeakTopic}
+                  </Link>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Recently Indexed Repos + Recent Interviews */}
@@ -440,7 +505,7 @@ export default function DashboardPage() {
                         </p>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         <Link
                           href={`/repos/${repo.id}`}
                           className="inline-flex items-center gap-1 rounded-lg border border-[#E5E4DF] bg-white px-2.5 py-1.5 text-xs font-medium text-[#4A4A46] hover:bg-[#F2F1EC]"
@@ -448,6 +513,34 @@ export default function DashboardPage() {
                           <span>Details</span>
                           <ExternalLink className="h-3 w-3" />
                         </Link>
+                        <button
+                          type="button"
+                          title="Re-index repository"
+                          disabled={
+                            repo.status === "indexing" ||
+                            reindexingRepoId === repo.id ||
+                            deletingRepoId === repo.id
+                          }
+                          onClick={() => handleReindex(repo.id)}
+                          className="inline-flex items-center rounded-lg border border-[#E5E4DF] bg-white p-1.5 text-[#4A4A46] hover:bg-[#F2F1EC] disabled:opacity-40"
+                          aria-label={`Re-index ${repo.name}`}
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${
+                              reindexingRepoId === repo.id ? "animate-spin" : ""
+                            }`}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete repository"
+                          disabled={deletingRepoId === repo.id}
+                          onClick={() => handleDeleteRepo(repo)}
+                          className="inline-flex items-center rounded-lg border border-[#E5E4DF] bg-white p-1.5 text-[#B91C1C] hover:bg-[#FEE2E2]/50 disabled:opacity-40"
+                          aria-label={`Delete ${repo.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           disabled={repo.status !== "ready" || startingRepoId !== null}

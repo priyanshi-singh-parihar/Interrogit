@@ -280,8 +280,31 @@ export function getRepos(): Promise<Repo[]> {
   return request<Repo[]>("/repos");
 }
 
+export interface RepoFileSummary {
+  file_path: string;
+  chunk_count: number;
+  start_line: number | null;
+  end_line: number | null;
+}
+
 export function getRepo(id: string): Promise<Repo> {
   return request<Repo>(`/repos/${encodeURIComponent(id)}`);
+}
+
+export function getRepoFiles(id: string): Promise<{ files: RepoFileSummary[] }> {
+  return request<{ files: RepoFileSummary[] }>(`/repos/${encodeURIComponent(id)}/files`);
+}
+
+export function reindexRepo(id: string): Promise<Repo> {
+  return request<Repo>(`/repos/${encodeURIComponent(id)}/reindex`, {
+    method: "POST",
+  });
+}
+
+export function deleteRepo(id: string): Promise<{ status: string }> {
+  return request<{ status: string }>(`/repos/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }
 
 export function createInterview(
@@ -310,6 +333,13 @@ export function submitAnswer(
 
 export function getInterview(id: string): Promise<InterviewDetail> {
   return request<InterviewDetail>(`/interviews/${encodeURIComponent(id)}`);
+}
+
+export function finishInterviewEarly(id: string): Promise<{ status: string; overall_score: number }> {
+  return request<{ status: string; overall_score: number }>(
+    `/interviews/${encodeURIComponent(id)}/finish`,
+    { method: "POST" }
+  );
 }
 
 export function getInterviewReport(id: string): Promise<InterviewReport> {
