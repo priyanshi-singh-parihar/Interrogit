@@ -84,7 +84,13 @@ export default function LoginPage() {
         password,
       });
       if (authError) {
-        setError(authError.message);
+        if (authError.message.toLowerCase().includes("invalid login credentials")) {
+          setError(
+            "Invalid email or password. If you haven't created a password account yet, click 'Create an account' below — or use 'Continue with Google' in Chrome/Edge."
+          );
+        } else {
+          setError(authError.message);
+        }
         return;
       }
       router.replace("/dashboard");

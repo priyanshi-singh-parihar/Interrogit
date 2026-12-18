@@ -87,7 +87,11 @@ export default function SignupPage() {
         password,
       });
       if (authError) {
-        setError(authError.message);
+        if (authError.message.toLowerCase().includes("already registered")) {
+          setError("An account with this email already exists. Please sign in on the login page.");
+        } else {
+          setError(authError.message);
+        }
         return;
       }
       if (data.session) {
