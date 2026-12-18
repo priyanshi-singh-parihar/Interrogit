@@ -17,7 +17,13 @@ export function getSupabaseClient(): SupabaseClient {
   if (!cachedClient) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "https://placeholder.supabase.co";
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || "placeholder-anon-key";
-    cachedClient = createClient(url, key);
+    cachedClient = createClient(url, key, {
+      auth: {
+        detectSessionInUrl: true,
+        persistSession: true,
+        autoRefreshToken: true,
+      },
+    });
   }
   return cachedClient;
 }
@@ -36,32 +42,59 @@ export function useRequireAuth() {
       return;
     }
 
+    const params = new URLSearchParams(window.location.search);
+    const hasAuthCallback =
+      params.has("code") ||
+      window.location.hash.includes("access_token=") ||
+      window.location.hash.includes("refresh_token=");
+
     const supabase = getSupabaseClient();
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      if (!data.session) {
-        setSession(null);
-        setChecking(false);
-        router.replace("/login");
-      } else {
-        setSession(data.session);
-        setChecking(false);
-      }
-    });
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!active) return;
-      if (!nextSession) {
-        setSession(null);
-        router.replace("/login");
-      } else {
+      if (nextSession) {
         setSession(nextSession);
+        setChecking(false);
+      } else if (!hasAuthCallback) {
+        setSession(null);
+        setChecking(false);
+        router.replace("/login");
       }
     });
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      if (data.session) {
+        setSession(data.session);
+        setChecking(false);
+      } else if (!hasAuthCallback) {
+        setSession(null);
+        setChecking(false);
+        router.replace("/login");
+      }
+    });
+
+    const callbackFallback = hasAuthCallback
+      ? setTimeout(() => {
+          if (!active) return;
+          supabase.auth.getSession().then(({ data }) => {
+            if (!active) return;
+            if (data.session) {
+              setSession(data.session);
+              setChecking(false);
+            } else {
+              setSession(null);
+              setChecking(false);
+              router.replace("/login");
+            }
+          });
+        }, 4000)
+      : null;
 
     return () => {
       active = false;
       listener.subscription.unsubscribe();
+      if (callbackFallback) clearTimeout(callbackFallback);
     };
   }, [router]);
 
