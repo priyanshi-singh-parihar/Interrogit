@@ -7,12 +7,18 @@ export function getApiBaseUrl(): string {
 }
 
 export async function checkApiHealth(): Promise<boolean> {
-  try {
-    const res = await fetch(`${API_BASE}/health`);
-    return res.ok;
-  } catch {
-    return false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(`${API_BASE}/health`);
+      if (res.ok) return true;
+    } catch {
+      // retry once in case Render free tier is waking up
+    }
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 1500));
+    }
   }
+  return false;
 }
 
 export class ApiError extends Error {
@@ -266,10 +272,22 @@ async function request<T>(path: string, options: RequestInit = {}, retriedAuth =
       headers,
     });
   } catch {
+    if (!retriedAuth && (!options.method || options.method.toUpperCase() === "GET")) {
+      await new Promise((r) => setTimeout(r, 2000));
+      return request<T>(path, options, true);
+    }
+    const isLocal = API_BASE.includes("localhost") || API_BASE.includes("127.0.0.1");
     throw new ApiError(
-      `Cannot reach FastAPI backend at ${API_BASE}. Check that uvicorn is running on port 8000 and CORS allows this origin.`,
+      isLocal
+        ? `Cannot reach FastAPI backend at ${API_BASE}. Check that uvicorn is running on port 8000.`
+        : `Cannot reach backend at ${API_BASE}. If hosted on Render free tier, wait ~30s for it to wake up and refresh.`,
       0
     );
+  }
+
+  if ((res.status === 502 || res.status === 503) && !retriedAuth && (!options.method || options.method.toUpperCase() === "GET")) {
+    await new Promise((r) => setTimeout(r, 2000));
+    return request<T>(path, options, true);
   }
 
   if (res.status === 401 && !retriedAuth) {
