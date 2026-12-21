@@ -22,7 +22,15 @@ export default function TopBar({
   const [probedStatus, setProbedStatus] = useState<"checking" | "ready" | "offline">("checking");
 
   useEffect(() => {
-    if (apiStatus) return;
+    // Keep remote backend warm while an active tab is open
+    const keepAlive = setInterval(() => {
+      checkApiHealth().catch(() => {});
+    }, 240_000);
+
+    if (apiStatus) {
+      return () => clearInterval(keepAlive);
+    }
+
     let active = true;
     checkApiHealth()
       .then((ok) => {
@@ -33,6 +41,7 @@ export default function TopBar({
       });
     return () => {
       active = false;
+      clearInterval(keepAlive);
     };
   }, [apiStatus]);
 

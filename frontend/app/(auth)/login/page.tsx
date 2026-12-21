@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { TerminalSquare, Loader2 } from "lucide-react";
 import ThemeToggle from "@/components/ThemeToggle";
+import { checkApiHealth } from "@/lib/api";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function LoginPage() {
@@ -20,6 +21,9 @@ export default function LoginPage() {
   const configured = isSupabaseConfigured();
 
   useEffect(() => {
+    // Pre-warm remote backend while user signs in
+    checkApiHealth().catch(() => {});
+
     const params = new URLSearchParams(window.location.search);
     const oauthError = params.get("error_description") || params.get("error");
     if (oauthError) {

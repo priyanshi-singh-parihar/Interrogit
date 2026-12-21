@@ -6,16 +6,27 @@ export function getApiBaseUrl(): string {
   return API_BASE;
 }
 
+const COLD_START_DELAYS_MS = [2000, 4000, 6000, 8000, 10000];
+
+function isRemoteBackend(): boolean {
+  return !API_BASE.includes("localhost") && !API_BASE.includes("127.0.0.1");
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function checkApiHealth(): Promise<boolean> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const delays = isRemoteBackend() ? COLD_START_DELAYS_MS : [1000];
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
     try {
       const res = await fetch(`${API_BASE}/health`);
       if (res.ok) return true;
     } catch {
-      // retry once in case Render free tier is waking up
+      // backend still waking up
     }
-    if (attempt === 0) {
-      await new Promise((r) => setTimeout(r, 1500));
+    if (attempt < delays.length) {
+      await sleep(delays[attempt]);
     }
   }
   return false;
@@ -256,7 +267,12 @@ async function getAuthToken(forceRefresh = false): Promise<string> {
   return token;
 }
 
-async function request<T>(path: string, options: RequestInit = {}, retriedAuth = false): Promise<T> {
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  retriedAuth = false,
+  wakeAttempt = 0
+): Promise<T> {
   const token = await getAuthToken(retriedAuth);
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${token}`);
@@ -265,6 +281,8 @@ async function request<T>(path: string, options: RequestInit = {}, retriedAuth =
     headers.set("Content-Type", "application/json");
   }
 
+  const wakeDelays = isRemoteBackend() ? COLD_START_DELAYS_MS : [1000];
+
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -272,26 +290,26 @@ async function request<T>(path: string, options: RequestInit = {}, retriedAuth =
       headers,
     });
   } catch {
-    if (!retriedAuth && (!options.method || options.method.toUpperCase() === "GET")) {
-      await new Promise((r) => setTimeout(r, 2000));
-      return request<T>(path, options, true);
+    if (wakeAttempt < wakeDelays.length) {
+      await sleep(wakeDelays[wakeAttempt]);
+      return request<T>(path, options, retriedAuth, wakeAttempt + 1);
     }
-    const isLocal = API_BASE.includes("localhost") || API_BASE.includes("127.0.0.1");
+    const isLocal = !isRemoteBackend();
     throw new ApiError(
       isLocal
         ? `Cannot reach FastAPI backend at ${API_BASE}. Check that uvicorn is running on port 8000.`
-        : `Cannot reach backend at ${API_BASE}. If hosted on Render free tier, wait ~30s for it to wake up and refresh.`,
+        : `Cannot reach backend at ${API_BASE} after waiting for cold start. Check Render service status.`,
       0
     );
   }
 
-  if ((res.status === 502 || res.status === 503) && !retriedAuth && (!options.method || options.method.toUpperCase() === "GET")) {
-    await new Promise((r) => setTimeout(r, 2000));
-    return request<T>(path, options, true);
+  if ((res.status === 502 || res.status === 503) && wakeAttempt < wakeDelays.length) {
+    await sleep(wakeDelays[wakeAttempt]);
+    return request<T>(path, options, retriedAuth, wakeAttempt + 1);
   }
 
   if (res.status === 401 && !retriedAuth) {
-    return request<T>(path, options, true);
+    return request<T>(path, options, true, wakeAttempt);
   }
 
   if (!res.ok) {
