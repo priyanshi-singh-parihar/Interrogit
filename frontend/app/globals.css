@@ -11,3 +11,98 @@ body {
   color: #1F1F1D;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
+
+/* Warm Obsidian Dark Mode */
+html.dark body,
+html.dark .bg-\[\#FAF9F6\],
+html.dark .min-h-screen.bg-\[\#FAF9F6\] {
+  background-color: #111110 !important;
+  color: #F5F4EF !important;
+}
+
+html.dark .bg-\[\#FAF9F6\]\/90 {
+  background-color: rgba(17, 17, 16, 0.9) !important;
+}
+
+html.dark .bg-white {
+  background-color: #1B1B19 !important;
+}
+
+html.dark .bg-\[\#F2F1EC\] {
+  background-color: #252522 !important;
+}
+
+html.dark .bg-\[\#FEFCE8\] {
+  background-color: #222015 !important;
+}
+
+html.dark .border-\[\#E5E4DF\] {
+  border-color: #2C2C28 !important;
+}
+
+html.dark .divide-\[\#E5E4DF\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #2C2C28 !important;
+}
+
+/* Primary & Muted Ink */
+html.dark .text-\[\#1F1F1D\] {
+  color: #F5F4EF !important;
+}
+
+html.dark .text-\[\#3F3F3B\],
+html.dark .text-\[\#4A4A46\] {
+  color: #D4D3CD !important;
+}
+
+html.dark .text-\[\#5C5C57\],
+html.dark .text-\[\#6B6B65\],
+html.dark .text-\[\#787872\],
+html.dark .text-\[\#8A8A84\] {
+  color: #A1A09A !important;
+}
+
+/* Highlighter yellow keeps dark charcoal ink for high contrast */
+html.dark .bg-\[\#FDE68A\] {
+  background-color: #FDE68A !important;
+  color: #1F1F1D !important;
+}
+
+/* Keep dark code blocks crisp in dark mode */
+html.dark pre.bg-\[\#1F1F1D\] {
+  background-color: #0B0B0A !important;
+  color: #FAF9F6 !important;
+  border-color: #2C2C28 !important;
+}
+
+/* Primary charcoal pills/buttons invert to warm cream with dark ink */
+html.dark .bg-\[\#1F1F1D\]:not(pre) {
+  background-color: #F5F4EF !important;
+  color: #1F1F1D !important;
+}
+
+html.dark .bg-\[\#1F1F1D\]:not(pre) span,
+html.dark .bg-\[\#1F1F1D\]:not(pre) svg {
+  color: #1F1F1D !important;
+}
+
+/* Hover states */
+html.dark .hover\:bg-\[\#FAF9F6\]:hover,
+html.dark .hover\:bg-\[\#F2F1EC\]:hover {
+  background-color: #262623 !important;
+}
+
+html.dark .hover\:text-\[\#1F1F1D\]:hover {
+  color: #FFFFFF !important;
+}
+
+/* Form inputs */
+html.dark input,
+html.dark textarea,
+html.dark select {
+  color: #F5F4EF !important;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #7A7973 !important;
+}

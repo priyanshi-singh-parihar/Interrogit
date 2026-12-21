@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Search, TerminalSquare } from "lucide-react";
 import { checkApiHealth } from "@/lib/api";
+import ThemeToggle from "./ThemeToggle";
 
 interface TopBarProps {
   breadcrumb: string;
@@ -70,6 +71,8 @@ export default function TopBar({
             />
           </div>
         )}
+
+        <ThemeToggle />
 
         {effectiveStatus === "ready" ? (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#DCFCE7] px-3 py-1 text-xs font-semibold text-[#15803D]">

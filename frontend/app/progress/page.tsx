@@ -184,6 +184,7 @@ export default function ProgressPage() {
                             borderColor: "#E5E4DF",
                             borderRadius: "12px",
                             fontSize: "12px",
+                            color: "#1F1F1D",
                           }}
                           formatter={(value: number) => [`${value.toFixed(1)} / 10`, "Overall Score"]}
                           labelFormatter={(label, payload) => {

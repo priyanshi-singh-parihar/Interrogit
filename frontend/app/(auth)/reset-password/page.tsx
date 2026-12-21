@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { TerminalSquare, Loader2, CheckCircle2 } from "lucide-react";
+import ThemeToggle from "@/components/ThemeToggle";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function ResetPasswordPage() {
@@ -78,13 +79,16 @@ export default function ResetPasswordPage() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#FAF9F6] px-4 py-12">
       <div className="w-full max-w-md rounded-2xl border border-[#E5E4DF] bg-white p-8 shadow-sm">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1F1F1D] text-white">
-            <TerminalSquare className="h-4 w-4" />
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1F1F1D] text-white">
+              <TerminalSquare className="h-4 w-4" />
+            </div>
+            <span className="text-sm font-bold uppercase tracking-[0.14em] text-[#1F1F1D]">
+              INTERROGIT
+            </span>
           </div>
-          <span className="text-sm font-bold uppercase tracking-[0.14em] text-[#1F1F1D]">
-            INTERROGIT
-          </span>
+          <ThemeToggle />
         </div>
 
         <h1 className="mt-6 text-2xl font-bold tracking-tight text-[#1F1F1D]">
