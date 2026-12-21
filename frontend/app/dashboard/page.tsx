@@ -300,10 +300,7 @@ export default function DashboardPage() {
           <section className="grid gap-6 lg:grid-cols-12">
             <div className="flex flex-col justify-between rounded-2xl border border-[#E5E4DF] bg-white p-7 lg:col-span-7">
               <div>
-                <span className="inline-flex items-center rounded-full border border-[#E5E4DF] bg-[#FAF9F6] px-3 py-1 text-xs font-medium text-[#5C5C57]">
-                  Repo-to-Evidence AI • 4-Part Rubric
-                </span>
-                <h1 className="mt-4 text-3xl font-bold leading-tight tracking-tight text-[#1F1F1D] sm:text-4xl">
+                <h1 className="text-3xl font-bold leading-tight tracking-tight text-[#1F1F1D] sm:text-4xl">
                   Interrogit:{" "}
                   <span className="inline-block rounded-lg bg-[#FDE68A] px-2 py-0.5">
                     Defend Your Real Code
