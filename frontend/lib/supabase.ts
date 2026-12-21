@@ -6,24 +6,39 @@ import { createClient, type Session, type SupabaseClient } from "@supabase/supab
 
 let cachedClient: SupabaseClient | null = null;
 
+function cleanEnvValue(raw: string | undefined): string {
+  let val = (raw ?? "").trim();
+  if (val.length >= 2 && ((val[0] === '"' && val[val.length - 1] === '"') || (val[0] === "'" && val[val.length - 1] === "'"))) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
+function getValidatedSupabaseEnv(): { url: string; key: string; valid: boolean } {
+  const url = cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL).replace(/\/+$/, "");
+  const key = cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+  const valid = /^https?:\/\/[^/\s]+/i.test(url) && key.length > 10;
+  return { url, key, valid };
+}
+
 export function isSupabaseConfigured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()
-  );
+  return getValidatedSupabaseEnv().valid;
 }
 
 export function getSupabaseClient(): SupabaseClient {
   if (!cachedClient) {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "https://placeholder.supabase.co";
-    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || "placeholder-anon-key";
-    cachedClient = createClient(url, key, {
-      auth: {
-        detectSessionInUrl: true,
-        persistSession: true,
-        autoRefreshToken: true,
-      },
-    });
+    const { url, key, valid } = getValidatedSupabaseEnv();
+    cachedClient = createClient(
+      valid ? url : "https://placeholder.supabase.co",
+      valid ? key : "placeholder-anon-key",
+      {
+        auth: {
+          detectSessionInUrl: true,
+          persistSession: true,
+          autoRefreshToken: true,
+        },
+      }
+    );
   }
   return cachedClient;
 }
