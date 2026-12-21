@@ -1,12 +1,13 @@
 import time
 from functools import lru_cache
-from google import genai
-from google.genai import types
 import config
 
 
 @lru_cache(maxsize=1)
-def _get_genai_client() -> genai.Client:
+def _get_genai_client():
+    from google import genai
+    from google.genai import types
+
     if not config.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY must be configured in backend/.env")
     return genai.Client(
@@ -21,6 +22,8 @@ def _is_rate_limit_error(exc: Exception) -> bool:
 
 
 def _embed_with_retry(contents: str | list[str], task_type: str) -> list[list[float]]:
+    from google.genai import types
+
     client = _get_genai_client()
     max_attempts = 4
     delay = 1.5

@@ -2,8 +2,6 @@ import json
 import re
 import time
 from functools import lru_cache
-from google import genai
-from google.genai import types
 import config
 
 
@@ -35,7 +33,10 @@ EVALUATOR_SYSTEM_PROMPT = (
 
 
 @lru_cache(maxsize=1)
-def _get_genai_client() -> genai.Client:
+def _get_genai_client():
+    from google import genai
+    from google.genai import types
+
     if not config.GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY must be configured in backend/.env")
     return genai.Client(
@@ -77,6 +78,8 @@ def _format_chunks(chunks: list[dict]) -> str:
 def _call_gemini_json(
     system_prompt: str, user_prompt: str, model_name: str, temperature: float = 0.3
 ) -> dict:
+    from google.genai import types
+
     client = _get_genai_client()
     max_json_attempts = 2
 

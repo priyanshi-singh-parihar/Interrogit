@@ -285,8 +285,19 @@ export default function DashboardPage() {
 
         <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-8">
           {loadError && (
-            <div className="rounded-2xl border border-[#FCA5A5] bg-[#FEE2E2] px-4 py-3 text-sm text-[#B91C1C]">
-              {loadError}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FCA5A5] bg-[#FEE2E2] px-4 py-3 text-sm text-[#B91C1C]">
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoading(true);
+                  setLoadError(null);
+                  loadDashboardData();
+                }}
+                className="rounded-lg bg-[#B91C1C] px-3 py-1 text-xs font-semibold text-white hover:opacity-90"
+              >
+                Retry
+              </button>
             </div>
           )}
 

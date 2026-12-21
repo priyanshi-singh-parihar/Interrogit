@@ -6,8 +6,6 @@ export function getApiBaseUrl(): string {
   return API_BASE;
 }
 
-const COLD_START_DELAYS_MS = [2000, 4000, 6000, 8000, 10000];
-
 function isRemoteBackend(): boolean {
   return !API_BASE.includes("localhost") && !API_BASE.includes("127.0.0.1");
 }
@@ -16,20 +14,36 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+let sharedWakePromise: Promise<boolean> | null = null;
+
+export async function waitForBackendAwake(): Promise<boolean> {
+  if (sharedWakePromise) return sharedWakePromise;
+
+  sharedWakePromise = (async () => {
+    const maxAttempts = isRemoteBackend() ? 22 : 2; // Up to ~66s for Render free tier cold starts
+    const intervalMs = isRemoteBackend() ? 3000 : 800;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const res = await fetch(`${API_BASE}/health`, { cache: "no-store" });
+        if (res.ok) return true;
+      } catch {
+        // proxy still returning 502/503 or waking up
+      }
+      if (attempt < maxAttempts - 1) {
+        await sleep(intervalMs);
+      }
+    }
+    return false;
+  })().finally(() => {
+    sharedWakePromise = null;
+  });
+
+  return sharedWakePromise;
+}
+
 export async function checkApiHealth(): Promise<boolean> {
-  const delays = isRemoteBackend() ? COLD_START_DELAYS_MS : [1000];
-  for (let attempt = 0; attempt <= delays.length; attempt++) {
-    try {
-      const res = await fetch(`${API_BASE}/health`);
-      if (res.ok) return true;
-    } catch {
-      // backend still waking up
-    }
-    if (attempt < delays.length) {
-      await sleep(delays[attempt]);
-    }
-  }
-  return false;
+  return waitForBackendAwake();
 }
 
 export class ApiError extends Error {
@@ -271,7 +285,7 @@ async function request<T>(
   path: string,
   options: RequestInit = {},
   retriedAuth = false,
-  wakeAttempt = 0
+  retriedWake = false
 ): Promise<T> {
   const token = await getAuthToken(retriedAuth);
   const headers = new Headers(options.headers);
@@ -281,8 +295,6 @@ async function request<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const wakeDelays = isRemoteBackend() ? COLD_START_DELAYS_MS : [1000];
-
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -290,26 +302,30 @@ async function request<T>(
       headers,
     });
   } catch {
-    if (wakeAttempt < wakeDelays.length) {
-      await sleep(wakeDelays[wakeAttempt]);
-      return request<T>(path, options, retriedAuth, wakeAttempt + 1);
+    if (!retriedWake) {
+      const awake = await waitForBackendAwake();
+      if (awake) {
+        return request<T>(path, options, retriedAuth, true);
+      }
     }
     const isLocal = !isRemoteBackend();
     throw new ApiError(
       isLocal
         ? `Cannot reach FastAPI backend at ${API_BASE}. Check that uvicorn is running on port 8000.`
-        : `Cannot reach backend at ${API_BASE} after waiting for cold start. Check Render service status.`,
+        : `Backend at ${API_BASE} is taking longer than expected to wake up. Click Retry or refresh in a few seconds.`,
       0
     );
   }
 
-  if ((res.status === 502 || res.status === 503) && wakeAttempt < wakeDelays.length) {
-    await sleep(wakeDelays[wakeAttempt]);
-    return request<T>(path, options, retriedAuth, wakeAttempt + 1);
+  if ((res.status === 502 || res.status === 503) && !retriedWake) {
+    const awake = await waitForBackendAwake();
+    if (awake) {
+      return request<T>(path, options, retriedAuth, true);
+    }
   }
 
   if (res.status === 401 && !retriedAuth) {
-    return request<T>(path, options, true, wakeAttempt);
+    return request<T>(path, options, true, retriedWake);
   }
 
   if (!res.ok) {

@@ -94,9 +94,9 @@ export default function TopBar({
             API Offline
           </span>
         ) : (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E4DF] bg-white px-3 py-1 text-xs font-medium text-[#6B6B65]">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#6B6B65]" />
-            Checking API
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E4DF] bg-[#FEF3C7] px-3 py-1 text-xs font-semibold text-[#B45309]">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#B45309]" />
+            Waking API...
           </span>
         )}
       </div>
