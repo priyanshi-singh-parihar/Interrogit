@@ -1,7 +1,9 @@
+import logging
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from db import get_supabase_client
 
+logger = logging.getLogger(__name__)
 security = HTTPBearer(auto_error=False)
 
 
@@ -18,6 +20,14 @@ def get_current_auth_context(
     token = credentials.credentials.strip()
     try:
         supabase = get_supabase_client()
+    except Exception as exc:
+        logger.exception("Supabase client initialization failed during auth")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Backend Supabase configuration error: {exc}",
+        ) from exc
+
+    try:
         user_response = supabase.auth.get_user(token)
         user = getattr(user_response, "user", None)
         if user is None or not getattr(user, "id", None):
@@ -28,15 +38,11 @@ def get_current_auth_context(
         return user, token
     except HTTPException:
         raise
-    except RuntimeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
-        ) from exc
     except Exception as exc:
+        logger.warning("JWT verification failed (%s): %s", type(exc).__name__, exc)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not verify authorization token.",
+            detail=f"Could not verify authorization token ({exc}).",
         ) from exc
 
 

@@ -3,15 +3,23 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
-SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
-GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
-GITHUB_TOKEN: str = os.getenv("GITHUB_TOKEN", "").strip()
-FRONTEND_URL: str = os.getenv("FRONTEND_URL", "").strip()
 
-MODEL_MAIN: str = os.getenv("MODEL_MAIN", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-MODEL_LITE: str = os.getenv("MODEL_LITE", "gemini-2.5-flash-lite").strip() or "gemini-2.5-flash-lite"
-MODEL_EMBED: str = os.getenv("MODEL_EMBED", "gemini-embedding-001").strip() or "gemini-embedding-001"
+def _clean_env(name: str, default: str = "") -> str:
+    val = os.getenv(name, default).strip()
+    if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+        val = val[1:-1].strip()
+    return val
+
+
+SUPABASE_URL: str = _clean_env("SUPABASE_URL").rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY: str = _clean_env("SUPABASE_SERVICE_ROLE_KEY")
+GEMINI_API_KEY: str = _clean_env("GEMINI_API_KEY")
+GITHUB_TOKEN: str = _clean_env("GITHUB_TOKEN")
+FRONTEND_URL: str = _clean_env("FRONTEND_URL").rstrip("/")
+
+MODEL_MAIN: str = _clean_env("MODEL_MAIN", "gemini-3.5-flash-lite") or "gemini-3.5-flash-lite"
+MODEL_LITE: str = _clean_env("MODEL_LITE", "gemini-3.5-flash-lite") or "gemini-3.5-flash-lite"
+MODEL_EMBED: str = _clean_env("MODEL_EMBED", "gemini-embedding-2") or "gemini-embedding-2"
 
 EMBED_DIM: int = 768
 MAX_FILES: int = 40

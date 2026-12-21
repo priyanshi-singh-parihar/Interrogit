@@ -224,21 +224,34 @@ export interface MeResponse {
   migration_ready: boolean;
 }
 
-async function getAuthToken(): Promise<string> {
+async function getAuthToken(forceRefresh = false): Promise<string> {
   if (!isSupabaseConfigured()) {
     throw new ApiError("Supabase is not configured in frontend/.env.local.", 401);
   }
   const supabase = getSupabaseClient();
+  if (forceRefresh) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed.session?.access_token) {
+      return refreshed.session.access_token;
+    }
+  }
   const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
+  const session = data.session;
+  if (session?.expires_at && session.expires_at * 1000 - Date.now() < 60_000) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed.session?.access_token) {
+      return refreshed.session.access_token;
+    }
+  }
+  const token = session?.access_token;
   if (!token) {
     throw new ApiError("Your session has expired. Please sign in again.", 401);
   }
   return token;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = await getAuthToken();
+async function request<T>(path: string, options: RequestInit = {}, retriedAuth = false): Promise<T> {
+  const token = await getAuthToken(retriedAuth);
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${token}`);
   const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
@@ -257,6 +270,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       `Cannot reach FastAPI backend at ${API_BASE}. Check that uvicorn is running on port 8000 and CORS allows this origin.`,
       0
     );
+  }
+
+  if (res.status === 401 && !retriedAuth) {
+    return request<T>(path, options, true);
   }
 
   if (!res.ok) {
